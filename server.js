@@ -596,7 +596,9 @@ const TYPES = {
 };
 // Images de la bibliothèque : copiées sur le serveur à la première demande, puis servies d'ici.
 // Tout reste sur le même domaine, donc le téléphone peut les garder hors connexion.
-const LIB_IDS = new Set(JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'data', 'exercises.json'), 'utf8')).map((x) => x.id));
+let LIB_IDS = new Set();
+try { LIB_IDS = new Set(JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'data', 'exercises.json'), 'utf8')).map((x) => x.id)); }
+catch { console.error('Bibliothèque introuvable : public/data/exercises.json. Les images de la bibliothèque ne seront pas copiées.'); }
 const IMG_DIR = path.join(DATA_DIR, 'img');
 const pendingImg = new Map();
 function fetchLibImage(id, k) {
