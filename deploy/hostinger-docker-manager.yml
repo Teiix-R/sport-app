@@ -1,6 +1,7 @@
 # Projet "sport-app" du Docker Manager Hostinger (VPS srv1967948).
 # Au démarrage, le conteneur récupère la dernière version de la branche main, puis lance l'appli.
 # Mettre à jour = pousser sur main, puis redémarrer le projet.
+# Variables du projet (Docker Manager, jamais dans le dépôt) : INVITE_CODE, ANTHROPIC_API_KEY.
 # Le serveur web qg-porte (Caddy) envoie sport.heybruno.fr vers sport-app:3000.
 services:
   app:
@@ -8,6 +9,7 @@ services:
     restart: unless-stopped
     environment:
       INVITE_CODE: ${INVITE_CODE}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       TRUST_PROXY: "1"
       DATA_DIR: /data
       PORT: "3000"

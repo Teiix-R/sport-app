@@ -455,7 +455,8 @@ async function coachApi(req, res, user, method) {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: COACH_MODEL, max_tokens: 700, tools: COACH_TOOLS,
+        // Pas de réflexion interne : réponses directes et moins de jetons facturés.
+        model: COACH_MODEL, max_tokens: 900, tools: COACH_TOOLS, thinking: { type: 'disabled' },
         system: [
           { type: 'text', text: COACH_SYSTEM },
           { type: 'text', text: CATALOG, cache_control: { type: 'ephemeral' } },
