@@ -594,8 +594,41 @@ const TYPES = {
   '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon',
 };
+// Images de la bibliothèque : copiées sur le serveur à la première demande, puis servies d'ici.
+// Tout reste sur le même domaine, donc le téléphone peut les garder hors connexion.
+const LIB_IDS = new Set(JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'data', 'exercises.json'), 'utf8')).map((x) => x.id));
+const IMG_DIR = path.join(DATA_DIR, 'img');
+const pendingImg = new Map();
+function fetchLibImage(id, k) {
+  const key = `${id}/${k}`;
+  if (pendingImg.has(key)) return pendingImg.get(key);
+  const file = path.join(IMG_DIR, id, `${k}.jpg`);
+  const job = (async () => {
+    const r = await fetch(`https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/${id}/${k}.jpg`, { signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 1_500_000 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, buf);
+    return buf;
+  })().catch(() => null).finally(() => pendingImg.delete(key));
+  pendingImg.set(key, job);
+  return job;
+}
+async function serveExerciseImage(res, id, k) {
+  for (const f of [path.join(PUBLIC_DIR, 'img', 'ex', id, `${k}.jpg`), path.join(IMG_DIR, id, `${k}.jpg`)]) {
+    if (fs.existsSync(f)) return send(res, 200, fs.readFileSync(f), { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' });
+  }
+  if (!LIB_IDS.has(id)) return fail(res, 404, 'Introuvable');
+  const buf = await fetchLibImage(id, k);
+  if (!buf) return fail(res, 404, 'Introuvable');
+  return send(res, 200, buf, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000' });
+}
+
 function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
+  const img = /^\/img\/ex\/([A-Za-z0-9_-]{1,80})\/([01])\.jpg$/.exec(rel);
+  if (img) return serveExerciseImage(res, img[1], img[2]).catch(() => { if (!res.headersSent) fail(res, 500, 'Erreur serveur'); });
   if (rel === '/' || !path.extname(rel)) rel = '/index.html';
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) return fail(res, 403, 'Interdit');
@@ -615,7 +648,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob: https://raw.githubusercontent.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   try {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return await api(req, res, url);

@@ -72,7 +72,7 @@ function enqueue(method, path, body) {
   const q = queue().filter((j) => j.path !== path); // garde la dernière version
   q.push({ method, path, body }); setQueue(q); flush();
 }
-function saveSettings() { saveCache(); enqueue('PUT', 'settings', S.settings); }
+function saveSettings() { saveCache(); enqueue('PUT', 'settings', S.settings); clearTimeout(S.ui.warmT); S.ui.warmT = setTimeout(() => warmOffline(false), 5000); }
 function saveEntry(entry) {
   const i = S.entries.findIndex((e) => e.id === entry.id);
   if (i >= 0) S.entries[i] = entry; else S.entries.push(entry);
@@ -108,7 +108,41 @@ function imgUrl(id, k = 0) {
   if (!ex.img) return null;
   return `/img/ex/${encodeURIComponent(ex.img)}/${k}.jpg`;
 }
-const remoteImg = (img, k) => `https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/${encodeURIComponent(img)}/${k}.jpg`;
+// Les images passent toutes par le serveur de l'appli (il les copie depuis la bibliothèque à la première demande).
+const remoteImg = (img, k) => `/img/ex/${encodeURIComponent(img)}/${k}.jpg`;
+
+// ---------- hors connexion ----------
+async function warmOffline(full = false) {
+  if (!('caches' in window) || !navigator.onLine || S.ui.offline?.running) return;
+  const ids = new Set();
+  for (const k of ROTATION) for (const v of Object.keys(VERSIONS)) for (const it of sessionsDef()[k][v]) { const img = getEx(it.e).img; if (img) ids.add(img); }
+  for (const e of Object.values(EXERCISES)) if (e.img) ids.add(e.img);
+  for (const c of Object.values(S.settings.custom || {})) if (c.img) ids.add(c.img);
+  if (full) { await loadLib(); S.lib.forEach((x) => ids.add(x.id)); }
+  const urls = ['/data/exercises.json', ...[...ids].flatMap((id) => [0, 1].map((k) => `/img/ex/${encodeURIComponent(id)}/${k}.jpg`))];
+  const cache = await caches.open('media');
+  S.ui.offline = { running: true, full, done: 0, total: urls.length };
+  for (let i = 0; i < urls.length; i += 6) {
+    await Promise.all(urls.slice(i, i + 6).map(async (u) => {
+      if (!(await cache.match(u))) { try { const r = await fetch(u); if (r.ok) await cache.put(u, r); } catch {} }
+      S.ui.offline.done++;
+    }));
+    if (full && i % 60 === 0 && parseHash().path === '/profil') render();
+  }
+  S.ui.offline.running = false;
+  S.ui.offlineCount = null;
+  try { await navigator.storage?.persist?.(); } catch {}
+  if (full) { toast('Bibliothèque disponible hors connexion'); if (parseHash().path === '/profil') render(); }
+}
+async function offlineStatus() {
+  if (!('caches' in window)) { S.ui.offlineCount = -1; return render(); }
+  S.ui.offlineCount = 'loading';
+  const keys = await (await caches.open('media')).keys();
+  let usage = '';
+  try { const est = await navigator.storage.estimate(); usage = `${num(Math.round((est.usage || 0) / 1e5) / 10)} Mo utilisés`; } catch {}
+  S.ui.offlineCount = { images: keys.filter((k) => k.url.includes('/img/')).length, lib: keys.some((k) => k.url.includes('/data/exercises.json')), usage };
+  if (parseHash().path === '/profil') render();
+}
 
 function cycleInfo(c = curCycle()) {
   const per = c.perWeek || S.settings.perWeek;
@@ -994,6 +1028,10 @@ function viewProfil() {
       <div class="field"><label for="hour">Heure</label><input id="hour" type="time" data-bind="hour" value="${esc(st.hour)}"></div>
       <button class="btn ghost small" data-act="ics">Télécharger le calendrier (.ics)</button>
       <span class="small muted">Importe-le dans Google Agenda, par exemple dans ton agenda Ma Journée. Rappel 30 minutes avant.</span></div>
+    <div class="card"><span class="card-title">Hors connexion</span>
+      <span class="small">Tes séances, leurs images et la liste des 887 exercices restent sur ton téléphone : tu peux t’entraîner sans réseau, et tout part au serveur dès qu’il revient.</span>
+      ${(() => { const o = S.ui.offlineCount; if (o == null) { setTimeout(offlineStatus, 0); return ''; } if (o === 'loading') return ''; if (o === -1) return '<span class="small error">Ce navigateur ne garde pas l’appli hors connexion.</span>'; return `<span class="small muted">${o.images} images gardées${o.lib ? ', bibliothèque comprise' : ''}${o.usage ? `, ${o.usage}` : ''}.</span>`; })()}
+      ${S.ui.offline?.running && S.ui.offline.full ? `<div class="meter"><i style="width:${Math.round((S.ui.offline.done / S.ui.offline.total) * 100)}%"></i></div><span class="small muted">${S.ui.offline.done} sur ${S.ui.offline.total}…</span>` : `<button class="btn ghost small" data-act="warmFull">Garder aussi toutes les images de la bibliothèque (environ 50 Mo)</button><span class="small muted">De préférence en Wi-Fi. Sans réseau, le coach et les photos ne marchent pas.</span>`}</div>
     <div class="card"><span class="card-title">Mes données</span>
       <a class="btn ghost small" href="/api/export" download>Tout exporter (JSON)</a>
       <button class="btn ghost small" data-act="csv">Exporter les séries (tableur CSV)</button></div>
@@ -1184,6 +1222,7 @@ const ACTIONS = {
     S.ui.create = null; saveSettings();
     if (d.pick) replaceCurrent(id); else { toast('Exercice créé'); location.hash = '#/seances'; }
   },
+  warmFull: () => { if (!navigator.onLine) return toast('Il faut du réseau pour télécharger'); warmOffline(true); render(); },
   ics: () => { if (!S.settings.days.length) return toast('Choisis au moins un jour'); download('seances-sport.ics', makeIcs(), 'text/calendar'); },
   csv: () => download(`series-${today()}.csv`, '﻿' + makeCsv(), 'text/csv'),
   changePw: async () => {
@@ -1321,5 +1360,6 @@ async function boot() {
   await boot();
   render();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  if (S.me) setTimeout(() => warmOffline(false), 4000);
   setInterval(flush, 30000);
 })();

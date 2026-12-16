@@ -19,6 +19,10 @@ Adresse : https://sport.heybruno.fr — projet `sport-app` du Docker Manager Hos
 
 **Mettre à jour :** pousser sur `main`, puis redémarrer le projet `sport-app` (hPanel › VPS › Docker Manager, ou demander à Claude). Le conteneur récupère la dernière version à chaque démarrage.
 
+## Hors connexion
+
+L’appli garde sur le téléphone le code, la liste des 887 exercices et les images des exercices utilisés dans les séances (téléchargés en arrière-plan). Profil › Hors connexion permet de garder aussi toutes les images de la bibliothèque (environ 50 Mo). Les images de la bibliothèque sont copiées sur le serveur, dans `/opt/sport-app/data/img`, à la première demande. Sans réseau, les séances s’enregistrent sur le téléphone et partent au serveur au retour du réseau ; le coach et les photos demandent du réseau.
+
 ## Activer le coach
 
 Le coach utilise Claude via l’API Anthropic, payée à l’usage.
