@@ -1,0 +1,7 @@
+{
+  "virtual_machine_id": 1967948,
+  "ipv4": "72.61.193.204",
+  "domain": "sport.heybruno.fr",
+  "deploy": "docker-manager",
+  "project_name": "sport-app"
+}
