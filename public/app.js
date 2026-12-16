@@ -277,7 +277,7 @@ function badges() {
 
 // ============ rendu ============
 function tabs(active) {
-  const t = [['#/', 'Aujourd’hui'], ['#/cycles', 'Cycles'], ['#/suivi', 'Suivi'], ['#/profil', 'Profil']];
+  const t = [['#/', 'Aujourd’hui'], ['#/cycles', 'Cycles'], ['#/coach', 'Coach'], ['#/suivi', 'Suivi'], ['#/profil', 'Profil']];
   return `<div class="tabs"><nav aria-label="Navigation principale">${t.map(([h, l]) => `<a href="${h}" ${active === h ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</nav></div>`;
 }
 const back = (href, label) => `<a class="link" href="${href}">‹ ${esc(label)}</a>`;
@@ -407,7 +407,7 @@ function viewSeance() {
     <div class="sets">${rows}</div>
     <div class="row"><button class="btn ghost small grow" data-act="allDone">Tout fait comme prévu</button><button class="btn ghost small" data-act="addSet" aria-label="Ajouter une série">+ série</button></div>
     ${ex.type !== 'cardio' ? `<div class="stack"><span class="small">Après la dernière série, combien de répétitions tu aurais encore pu faire ?</span>${choice('rir', [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3 ou +']], it.rir == null ? null : String(it.rir))}</div>` : ''}
-    <a class="btn ghost" href="#/remplacer">Remplacer cet exercice</a>
+    <div class="row"><a class="btn ghost grow" href="#/remplacer">Remplacer</a><button class="btn ghost grow" data-act="askCoachLive">Demander au coach</button></div>
     <div class="row">${L.idx > 0 ? '<button class="btn ghost grow" data-act="prevEx">‹ Précédent</button>' : ''}
       ${isLast ? '<a class="btn grow" href="#/fin">Terminer</a>' : '<button class="btn grow" data-act="nextEx">Suivant ›</button>'}</div>
     <button class="link" data-act="abandon">Abandonner la séance</button>
@@ -510,30 +510,54 @@ function viewBravo() {
 }
 
 // ---------- cycles ----------
+function cycleWeekCounts(c) {
+  const counts = {};
+  workouts().filter((w) => w.cycleId === c.id).forEach((w) => { const k = (w.block || 0) * 8 + (w.week || 0); counts[k] = (counts[k] || 0) + 1; });
+  return counts;
+}
+function phaseText(ph) {
+  return `${ph.sets != null ? `${ph.sets} séries` : 'séries de la séance'} · ${ph.reps != null ? `${ph.reps} rép.` : 'rép. de la séance'} · réserve ${ph.rir} · repos ${ph.rest >= 120 ? `${num(ph.rest / 60)} min` : `${ph.rest} s`}`;
+}
 function viewCycles() {
   const info = cycleInfo();
   const c = info.c;
+  const counts = cycleWeekCounts(c);
+  const total = c.blocks.length * 8;
+  const pct = Math.round(((info.finished ? total : info.week) / total) * 100);
+  const end = addDays(mondayOf(today()), 7 * (total - info.week));
   const blocks = c.blocks.map((b, bi) => {
     const tpl = BLOCK_TEMPLATES[b.tpl];
-    let w0 = bi * 8;
-    const groups = tpl.phases.map((p) => {
-      const cells = Array.from({ length: p.weeks }, () => { const w = w0++; const cls = w < info.week || (info.finished) ? 'done' : w === info.week ? 'now' : ''; return `<div class="cell ${cls}">${(w % 8) + 1}</div>`; }).join('');
-      return `<div class="grp" style="flex:${p.weeks}"><div class="cells">${cells}</div><div class="lbl">${esc(p.label)}</div></div>`;
-    }).join('');
-    return `<div class="card"><span class="card-title">Bloc ${bi + 1} · ${esc(tpl.name)}</span><span class="small muted">${esc(tpl.goal)}</span><div class="phasegrid">${groups}</div></div>`;
+    const status = info.finished || bi < info.bi ? 'terminé' : bi === info.bi ? 'en cours' : 'à venir';
+    let w = bi * 8;
+    const rows = tpl.phases.flatMap((ph) => Array.from({ length: ph.weeks }, () => {
+      const k = w++; const now = k === info.week && !info.finished; const n = counts[k] || 0;
+      return `<tr style="${now ? 'background:var(--bg);font-weight:700' : ''}"><td>${(k % 8) + 1}${now ? ' ◀' : ''}</td><td>${esc(ph.label)}</td><td>${ph.sets ?? '='} × ${ph.reps ?? '='}</td><td>${ph.rir}</td><td>${k < info.week || info.finished ? `${n}/${info.per}` : now ? `${n}/${info.per}` : ''}</td></tr>`;
+    })).join('');
+    const change = bi > info.bi && !info.finished ? `<div class="stack"><span class="small muted">Changer ce bloc :</span>${choice(`blk-${bi}`, Object.entries(BLOCK_TEMPLATES).map(([k, t]) => [k, t.name]), b.tpl)}</div>` : '';
+    return `<details class="card ${bi === info.bi && !info.finished ? 'accent' : ''}" ${bi === info.bi ? 'open' : ''}>
+      <summary><div class="row between"><span class="card-title">Bloc ${bi + 1} · ${esc(tpl.name)}</span><span class="small muted">${status}</span></div>
+      <span class="small muted">Semaines ${bi * 8 + 1} à ${bi * 8 + 8} · ${esc(tpl.goal)}</span></summary>
+      <table><thead><tr><th>Sem.</th><th>Phase</th><th>Top</th><th>Réserve</th><th>Faites</th></tr></thead><tbody>${rows}</tbody></table>
+      <span class="small muted">Top = séries × répétitions de la version Top (= : comme dans la séance). Calme et Flemme gardent leurs séries, avec la même réserve.</span>
+      ${change}</details>`;
   }).join('');
-  const ph = info.ph;
+  const sess = ROTATION.map((k) => `<div class="small"><b>${esc(sessionsDef()[k].name)}</b> : ${sessionsDef()[k].top.map((it) => esc(getEx(it.e).name)).join(', ')}</div>`).join('');
   const past = S.settings.cycles.slice(0, -1).reverse();
-  return `<main class="page">${head(`Cycle ${S.settings.cycles.length} · ${c.name} · depuis le ${fmtDate(c.start, { day: 'numeric', month: 'long' })}`, 'Mes cycles')}
-    <p class="small muted">${c.blocks.length * 8} semaines en ${c.blocks.length} blocs. Tu es en semaine ${info.week + 1}. Une semaine avance quand tu as fait tes ${info.per} séances.</p>
-    <div class="card accent"><span class="card-title">Cette phase : ${esc(ph.label)}</span>
-      <span class="small">Version Top : ${ph.sets != null ? `${ph.sets} séries` : 'séries de la séance'}${ph.reps != null ? `, ${ph.reps} répétitions` : ''}, ${ph.rir} rép. en réserve, repos ${ph.rest >= 120 ? `${num(ph.rest / 60)} min` : `${ph.rest} s`}.</span>
-      <span class="small muted">Règle : toutes les séries réussies avec la marge → la charge monte la fois suivante.</span></div>
+  return `<main class="page">${head(`Cycle ${S.settings.cycles.length} · ${c.name}`, 'Mes cycles')}
+    <div class="card accent"><div class="row between"><span class="card-title">Semaine ${info.finished ? total : info.week + 1} sur ${total}</span><span class="small muted">fin vers le ${esc(fmtDate(end, { day: 'numeric', month: 'short' }))}</span></div>
+      <div class="meter"><i style="width:${pct}%"></i></div>
+      <span class="small"><b>Maintenant : bloc ${info.bi + 1} ${esc(info.tpl.name)}, phase ${esc(info.ph.label)}</b></span>
+      <span class="small muted">${phaseText(info.ph)}</span></div>
+    <details class="card"><summary class="card-title">Comment ça marche ?</summary>
+      <p class="small">Un <b>cycle</b> dure ${total} semaines (6 mois) et se découpe en <b>blocs</b> de 8 semaines, chacun avec un objectif. Chaque bloc enchaîne des <b>phases</b> : 3 semaines, 3 semaines, une semaine plus dure, puis une semaine d’allègement pour récupérer.</p>
+      <p class="small">Une semaine du cycle avance quand tu as fait tes ${info.per} séances, peu importe la version. Si tu rates du temps, tu reprends où tu en étais.</p>
+      <p class="small">La phase règle séries, répétitions, réserve et repos. Toutes tes séries réussies avec la réserve prévue ? La charge monte la fois suivante.</p></details>
+    <h2>Les ${c.blocks.length} blocs</h2>
     ${blocks}
     <div class="row"><button class="btn ghost small grow" data-act="shiftWeek" data-n="-1">Reculer d’une semaine</button><button class="btn ghost small grow" data-act="shiftWeek" data-n="1">Avancer d’une semaine</button></div>
-    <a class="card accent" href="#/cycles/suite"><span class="card-title">Préparer le cycle suivant ›</span><span class="small muted">À la fin des ${c.blocks.length * 8} semaines, ou quand tu veux changer</span></a>
-    <a class="card" href="#/seances"><span class="card-title">Modifier mes séances ›</span><span class="small muted">Exercices, séries, répétitions des séances A, B, C</span></a>
-    ${past.length ? `<h2>Cycles précédents</h2>${past.map((p) => { const i = cycleInfo(p); return `<div class="card"><span class="card-title">${esc(p.name)}</span><span class="small muted">Depuis le ${esc(fmtDate(p.start, { day: 'numeric', month: 'long', year: 'numeric' }))} · ${plural(i.done, 'séance', 'séances')}</span></div>`; }).join('')}` : ''}
+    <div class="card"><div class="row between"><span class="card-title">Tes séances</span><a href="#/seances">Modifier ›</a></div>${sess}</div>
+    <a class="card accent" href="#/cycles/suite"><span class="card-title">Préparer le cycle suivant ›</span><span class="small muted">À la fin des ${total} semaines, ou quand tu veux changer d’objectif</span></a>
+    ${past.length ? `<h2>Cycles précédents</h2>${past.map((p) => { const i = cycleInfo(p); return `<div class="card"><span class="card-title">${esc(p.name)}</span><span class="small muted">Depuis le ${esc(fmtDate(p.start, { day: 'numeric', month: 'long', year: 'numeric' }))} · ${plural(i.done, 'séance', 'séances')} · ${p.blocks.map((b) => BLOCK_TEMPLATES[b.tpl].name).join(' → ')}</span></div>`; }).join('')}` : ''}
   </main>${tabs('#/cycles')}`;
 }
 function viewSuite() {
@@ -554,23 +578,125 @@ function viewSuite() {
 }
 
 // ---------- éditeur de séances ----------
+function thumb(id, size = 56) {
+  const ex = getEx(id);
+  if (!ex.img) return `<div aria-hidden="true" style="width:${size}px;height:${size}px;border-radius:10px;background:var(--bg);flex:none"></div>`;
+  return `<img src="/img/ex/${encodeURIComponent(ex.img)}/0.jpg" data-fallback="${remoteImg(ex.img, 0)}" alt="" style="width:${size}px;height:${size}px;object-fit:cover;border-radius:10px;flex:none" loading="lazy">`;
+}
 function viewSeances() {
   const key = S.ui.editKey || 'A';
   const version = S.ui.editVersion || 'top';
-  const list = sessionsDef()[key][version];
-  const all = [...Object.keys(EXERCISES), ...Object.keys(S.settings.custom || {})];
+  const def = sessionsDef()[key];
+  const list = def[version];
+  const info = cycleInfo();
+  const unitLabel = (id) => ({ reps: 'Répétitions', time: 'Secondes', cardio: 'Minutes' }[getEx(id).type]);
   return `<main class="page">${back('#/cycles', 'Mes cycles')}${head('Tes séances', 'Modifier')}
     ${choice('editKey', ROTATION.map((k) => [k, `Séance ${k}`]), key)}
-    ${choice('editVersion', Object.entries(VERSIONS).map(([k, v]) => [k, v.label]), version)}
-    ${list.map((it, i) => `<div class="card"><div class="row between"><span class="card-title">${i + 1}. ${esc(getEx(it.e).name)}</span><button class="link" data-act="edDel" data-i="${i}" aria-label="Retirer ${esc(getEx(it.e).name)}">Retirer</button></div>
-      <div class="grid2"><div class="field"><label>Séries</label>${stepper(`es-${i}`, it.s, 'Séries', 1)}</div><div class="field"><label>${getEx(it.e).type === 'reps' ? 'Répétitions' : getEx(it.e).type === 'time' ? 'Secondes' : 'Minutes'}</label>${stepper(`er-${i}`, it.r, 'Répétitions', 1)}</div></div>
-      <div class="row"><button class="btn ghost small grow" data-act="edMove" data-i="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''}>Monter</button><button class="btn ghost small grow" data-act="edMove" data-i="${i}" data-d="1" ${i === list.length - 1 ? 'disabled' : ''}>Descendre</button></div></div>`).join('')}
-    <div class="field"><label for="edAdd">Ajouter un exercice</label><select id="edAdd" data-bind="edAdd"><option value="">Choisir…</option>${all.map((id) => `<option value="${esc(id)}">${esc(getEx(id).name)}</option>`).join('')}</select></div>
-    <a class="btn ghost" href="#/biblio">Trouver un exercice dans la bibliothèque</a>
+    <div class="versions" role="group" aria-label="Version">${Object.entries(VERSIONS).map(([k, v]) => `<button type="button" style="--c:${v.color};min-height:52px;font-size:15px" data-act="pick" data-name="editVersion" data-value="${k}" aria-pressed="${version === k}">${v.label}<small>${v.sub}</small></button>`).join('')}</div>
+    <div class="field"><label for="edName">Nom de la séance</label><input id="edName" type="text" data-bind="edName" value="${esc(def.name)}"></div>
+    ${version === 'top' && (info.ph.sets != null || info.ph.reps != null) ? `<p class="small muted">Cette semaine (phase ${esc(info.ph.label)}), la version Top utilise ${phaseText(info.ph)} : les séries et répétitions ci-dessous servent hors de ces réglages.</p>` : ''}
+    ${list.map((it, i) => `<div class="card">
+      <div class="row">${thumb(it.e)}<div class="grow"><span class="card-title">${i + 1}. ${esc(getEx(it.e).name)}</span><br><span class="small muted">${esc(getEx(it.e).muscles)}</span></div></div>
+      <div class="grid2"><div class="field"><label>Séries</label>${stepper(`es-${i}`, it.s, 'Séries', 1)}</div><div class="field"><label>${unitLabel(it.e)}</label>${stepper(`er-${i}`, it.r, unitLabel(it.e), getEx(it.e).type === 'time' ? 5 : 1)}</div></div>
+      <div class="grid4" style="gap:6px"><button class="btn ghost small" data-act="edMove" data-i="${i}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">↑</button><button class="btn ghost small" data-act="edMove" data-i="${i}" data-d="1" ${i === list.length - 1 ? 'disabled' : ''} aria-label="Descendre">↓</button><a class="btn ghost small" href="#/choisir?mode=replace&i=${i}">Changer</a><button class="btn ghost small" data-act="edDel" data-i="${i}">Retirer</button></div>
+    </div>`).join('')}
+    <a class="btn" href="#/choisir?mode=add">+ Ajouter un exercice</a>
+    <button class="btn ghost" data-act="askCoachSession">Demander au coach de l’adapter</button>
     ${S.settings.sessions ? '<button class="link" data-act="edReset">Revenir aux séances d’origine</button>' : ''}
   </main>`;
 }
+function viewChoisir(params) {
+  const mode = params.get('mode') || 'add';
+  const i = Number(params.get('i') || 0);
+  const q = (S.ui.pickQ || '').trim().toLowerCase();
+  const norm = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const nq = norm(q);
+  const mine = [...Object.keys(EXERCISES), ...Object.keys(S.settings.custom || {})].filter((id) => !nq || norm(getEx(id).name).includes(nq) || norm(getEx(id).muscles).includes(nq));
+  if (!S.lib) loadLib().then(render).catch(() => {});
+  const lib = q && S.lib ? S.lib.filter((x) => norm(x.name).includes(nq) || x.primaryMuscles.some((m) => norm(MUSCLES_FR[m]).includes(nq))).filter((x) => !S.settings.custom[`lib_${x.id}`]).slice(0, 25) : [];
+  const item = (id, label, sub, img, lib) => `<button class="card" style="border:0;text-align:left" data-act="pickEx" data-id="${esc(id)}" data-lib="${lib ? 1 : ''}" data-mode="${mode}" data-i="${i}"><div class="row">${img}<div class="grow"><span class="card-title">${esc(label)}</span><br><span class="small muted">${esc(sub)}</span></div></div></button>`;
+  return `<main class="page">${back('#/seances', 'Retour')}${head(mode === 'add' ? 'Ajouter à la séance' : 'Remplacer l’exercice', 'Choisir')}
+    <div class="field"><label for="pickq">Chercher un exercice ou un muscle</label><input id="pickq" type="search" data-bind="pickQ" value="${esc(S.ui.pickQ || '')}" placeholder="Ex. : épaules, fente, row"></div>
+    <h2>Exercices de l’appli</h2>
+    ${mine.map((id) => item(id, getEx(id).name, getEx(id).muscles, thumb(id), false)).join('') || '<p class="small muted">Aucun.</p>'}
+    ${q ? `<h2>Bibliothèque (noms en anglais)</h2>${lib.map((x) => item(x.id, x.name, x.primaryMuscles.map((m) => MUSCLES_FR[m] || m).join(', ') + ' · ' + (EQUIP_FR[String(x.equipment)] || ''), `<img src="/img/ex/${encodeURIComponent(x.id)}/0.jpg" data-fallback="${remoteImg(x.id, 0)}" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:10px;flex:none" loading="lazy">`, true)).join('') || '<p class="small muted">Rien trouvé. Essaie en anglais : row, press, curl, lunge.</p>'}` : '<p class="small muted">Tape un mot pour chercher aussi dans les 887 exercices de la bibliothèque.</p>'}
+    <a class="btn ghost" href="#/creer">Créer mon propre exercice</a>
+  </main>`;
+}
 
+// ---------- coach ----------
+function coachContext() {
+  const info = cycleInfo();
+  const fl = flame();
+  const p = S.settings.profile || {};
+  const L = [];
+  L.push(`Aujourd’hui : ${today()}`);
+  L.push(`Profil : âge ${p.age || '?'}, taille ${p.height || '?'} cm, poids ${p.weight || '?'} kg, niveau ${p.level || '?'}`);
+  if (p.goal) L.push(`Objectifs : ${p.goal}`);
+  if (p.history) L.push(`Antécédents, blessures, douleurs : ${p.history}`);
+  if (p.sports) L.push(`Sports pratiqués : ${p.sports}`);
+  if (p.equipment) L.push(`Matériel à la maison : ${p.equipment}`);
+  L.push(`Rythme : ${S.settings.perWeek} séances par semaine`);
+  L.push(`Cycle en cours : « ${info.c.name} », commencé le ${info.c.start}, semaine ${info.week + 1}/${info.total}${info.finished ? ' (terminé)' : ''}. Blocs : ${info.c.blocks.map((b, i) => `${i + 1}=${b.tpl}`).join(', ')}. Bloc actuel ${info.bi + 1} (${info.tpl.name}), phase ${info.ph.label} : ${phaseText(info.ph)}.`);
+  L.push(`Flamme : ${fl.streak} semaines (record ${fl.best}), ${fl.thisWeek}/${fl.per} séances cette semaine.`);
+  L.push('Séances actuelles (id exercice, séries × rép/s/min) :');
+  for (const k of ROTATION) for (const v of Object.keys(VERSIONS)) L.push(`- ${k} ${v} « ${sessionsDef()[k].name} » : ${sessionsDef()[k][v].map((it) => `${it.e} ${it.s}×${it.r}`).join(', ')}`);
+  L.push('Exercices disponibles (id : nom, muscles, type) :');
+  for (const id of [...Object.keys(EXERCISES), ...Object.keys(S.settings.custom || {})]) { const e = getEx(id); L.push(`- ${id} : ${e.name} (${e.muscles}, ${e.type}${hasLoad(id) ? ', charge' : ''})`); }
+  const ws = workouts().slice(-12);
+  L.push(`Dernières séances (${workouts().length} au total) :`);
+  for (const w of ws) {
+    const ex = w.items.filter((it) => it.sets.some((s) => s.done)).map((it) => { const d = it.sets.filter((s) => s.done); const top = d.reduce((a, s) => ((s.w || 0) > (a.w || 0) ? s : a), d[0]); return `${it.e} ${d.length}×${top.r}${top.w ? `@${top.w}kg` : ''}${it.rir != null ? ` RIR${it.rir}` : ''}${it.replacedFrom ? ` (remplace ${it.replacedFrom})` : ''}`; }).join('; ');
+    L.push(`- ${w.date} ${w.session} ${w.version} ${w.durationMin} min, fatigue ${w.fatigue ?? '?'}/3, douleur ${w.pain ?? '?'}/2${w.painZones?.length ? ` (${w.painZones.join(', ')})` : ''}, sommeil ${w.sleep ?? '?'}/3, moral ${w.mood ?? '?'}/3${w.note ? `, note « ${w.note.slice(0, 120)} »` : ''} : ${ex}`);
+  }
+  const { best } = records();
+  if (Object.keys(best).length) L.push(`Records : ${Object.entries(best).map(([e, b]) => `${e} ${b.w}kg×${b.r}`).join(', ')}`);
+  const ms = S.entries.filter((e) => e.kind === 'measure');
+  if (ms.length) { const f = ms[0], l = ms[ms.length - 1]; L.push(`Mesures : première ${f.date} ${JSON.stringify(f)} ; dernière ${l.date} ${JSON.stringify(l)}`.replace(/"kind":"measure",|"id":"[^"]+",/g, '')); }
+  const rv = S.entries.filter((e) => e.kind === 'review').slice(-2);
+  for (const r of rv) L.push(`Bilan du ${r.date} : marché « ${r.good} », freiné « ${r.hard} », à changer « ${r.change} », énergie ${r.energy ?? '?'}/3`);
+  const live = getLive();
+  if (live) L.push(`Séance en cours : ${live.session} ${live.version}, exercice ${live.idx + 1}/${live.items.length} (${live.items[live.idx].e})`);
+  return L.join('\n');
+}
+async function loadCoach() {
+  try { const r = await api('coach'); S.coach = { ...r, loaded: true }; }
+  catch { S.coach = { enabled: false, messages: [], loaded: true, offline: true }; }
+  render();
+}
+function md(t) {
+  return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^[-•] (.*)$/gm, '• $1').replace(/\n/g, '<br>');
+}
+function proposalCard(m) {
+  const p = m.proposal;
+  const applied = (S.settings.appliedProposals || []).includes(m.id);
+  if (p.type === 'seance') {
+    return `<div class="card accent"><span class="card-title">Proposition : ${esc(p.nom || `Séance ${p.session}`)} · ${esc(VERSIONS[p.version]?.label || p.version)}</span>
+      ${p.exercices.map((x, i) => `<div class="small">${i + 1}. ${esc(getEx(x.e).name)} <span class="muted">${x.s} × ${x.r}${getEx(x.e).type === 'time' ? ' s' : getEx(x.e).type === 'cardio' ? ' min' : ''}</span>${!EXERCISES[x.e] && !S.settings.custom[x.e] ? ' <span class="error">(inconnu, ignoré)</span>' : ''}</div>`).join('')}
+      ${applied ? '<span class="small"><b>Appliqué ✓</b></span>' : `<button class="btn small" data-act="applyProposal" data-id="${m.id}">Appliquer</button>`}</div>`;
+  }
+  return `<div class="card accent"><span class="card-title">Proposition : bloc ${p.bloc} → ${esc(BLOCK_TEMPLATES[p.blocType]?.name || p.blocType)}</span><span class="small">${esc(p.raison)}</span>
+    ${applied ? '<span class="small"><b>Appliqué ✓</b></span>' : `<button class="btn small" data-act="applyProposal" data-id="${m.id}">Appliquer</button>`}</div>`;
+}
+function viewCoach() {
+  if (!S.coach) { loadCoach(); return `<main class="page">${head('Ton préparateur', 'Coach')}<p class="muted">Chargement…</p></main>${tabs('#/coach')}`; }
+  const C = S.coach;
+  const hasProfile = S.settings.profile && (S.settings.profile.goal || S.settings.profile.history);
+  const chips = ['Analyse ma dernière semaine', 'Explique-moi ma phase actuelle', 'J’ai une gêne à l’épaule, que changer ?', 'Adapte ma séance B pour la maison', 'Comment bien faire le soulevé de terre roumain ?'];
+  const bubbles = (C.messages || []).map((m) => m.role === 'user'
+    ? `<div style="align-self:flex-end;max-width:85%;background:var(--accent);color:#fff;border-radius:18px 18px 4px 18px;padding:10px 14px">${md(m.text)}</div>`
+    : `<div style="align-self:flex-start;max-width:92%;background:var(--card);border-radius:18px 18px 18px 4px;padding:10px 14px;line-height:1.45">${md(m.text.replace(/\n\[Proposition envoyée[^\]]*\]$/, ''))}</div>${m.proposal ? proposalCard(m) : ''}`).join('');
+  return `<main class="page">${head('Ton préparateur', 'Coach')}
+    ${!C.enabled ? `<div class="card"><span class="card-title">${C.offline ? 'Pas de réseau' : 'Le coach n’est pas encore activé'}</span><span class="small">${C.offline ? 'Le coach a besoin d’Internet.' : 'La personne qui gère le serveur doit ajouter une clé d’API Anthropic (voir le README).'}</span></div>` : ''}
+    ${!hasProfile ? '<a class="card accent" href="#/profil"><span class="card-title">Remplis ton profil sportif ›</span><span class="small muted">Âge, objectifs, blessures : le coach s’en sert pour t’aider.</span></a>' : ''}
+    <div class="stack" style="gap:10px">${bubbles || '<p class="small muted">Pose ta question. Le coach voit ton cycle, tes séances, ton historique et tes ressentis. Il peut te proposer de modifier une séance : rien ne change tant que tu n’appuies pas sur Appliquer.</p>'}</div>
+    ${C.loading ? '<p class="small muted" role="status">Le coach réfléchit…</p>' : ''}
+    ${C.enabled ? `<div class="choice">${chips.map((c) => `<button type="button" data-act="coachChip" data-t="${esc(c)}" style="flex:none;font-weight:600">${esc(c)}</button>`).join('')}</div>
+    <div class="field"><label for="coachIn">Ton message</label><textarea id="coachIn" data-bind="coachDraft" rows="3">${esc(S.ui.coachDraft || '')}</textarea></div>
+    <button class="btn" data-act="coachSend" ${C.loading ? 'disabled' : ''}>Envoyer</button>` : ''}
+    <p class="small muted">Le coach ne remplace pas un médecin. Tes messages et tes données d’entraînement sont envoyés à Claude (Anthropic) pour répondre.${C.messages?.length ? ' <button class="link small" style="display:inline;padding:0;min-height:0" data-act="coachClear">Effacer la conversation</button>' : ''}</p>
+  </main>${tabs('#/coach')}`;
+}
 // ---------- suivi ----------
 function viewSuivi() {
   const fl = flame();
@@ -764,6 +890,12 @@ function viewProfil() {
   const q = queue().length;
   return `<main class="page">${head(S.me.email, S.me.name)}
     ${q ? `<div class="card small">${q} modification(s) en attente d’envoi. Elles partiront dès que tu auras du réseau.</div>` : ''}
+    <details class="card" ${S.settings.profile ? '' : 'open'}><summary class="card-title">Mon profil sportif</summary>
+      <span class="small muted">Le coach s’en sert pour adapter ses conseils. Rien n’est obligatoire.</span>
+      <div class="grid3">${[['age', 'Âge'], ['height', 'Taille (cm)'], ['weight', 'Poids (kg)']].map(([k, l]) => `<div class="field"><label for="pf-${k}">${l}</label><input id="pf-${k}" type="number" inputmode="decimal" data-bind="pf-${k}" value="${esc(st.profile?.[k] ?? '')}"></div>`).join('')}</div>
+      <span class="small muted">Niveau</span>${choice('pfLevel', [['debutant', 'Débutant'], ['reprise', 'Reprise'], ['intermediaire', 'Intermédiaire'], ['avance', 'Avancé']], st.profile?.level)}
+      ${[['goal', 'Objectifs'], ['history', 'Blessures, opérations, douleurs'], ['sports', 'Sports pratiqués, avant et maintenant'], ['equipment', 'Matériel à la maison']].map(([k, l]) => `<div class="field"><label for="pf-${k}">${l}</label><textarea id="pf-${k}" data-bind="pf-${k}" rows="2">${esc(st.profile?.[k] ?? '')}</textarea></div>`).join('')}
+    </details>
     <div class="card"><span class="card-title">Séances par semaine</span>${choice('perWeek', [['2', '2'], ['3', '3'], ['4', '4']], String(st.perWeek))}</div>
     <div class="card"><span class="card-title">Rappels dans ton agenda</span>
       ${choice('days', [[1, 'Lun'], [2, 'Mar'], [3, 'Mer'], [4, 'Jeu'], [5, 'Ven'], [6, 'Sam'], [0, 'Dim']].map(([v, l]) => [String(v), l]), st.days.map(String), true)}
@@ -816,7 +948,7 @@ function makeCsv() {
 // ============ routeur ============
 const ROUTES = {
   '/': viewToday, '/seance': viewSeance, '/remplacer': viewRemplacer, '/douleur': viewPain, '/poitrine': viewChest, '/fin': viewFin, '/bravo': viewBravo,
-  '/cycles': viewCycles, '/cycles/suite': viewSuite, '/seances': viewSeances,
+  '/cycles': viewCycles, '/cycles/suite': viewSuite, '/seances': viewSeances, '/choisir': viewChoisir, '/coach': viewCoach,
   '/suivi': viewSuivi, '/stats': viewStats, '/badges': viewBadges, '/historique': viewHistorique, '/bilan': viewBilan, '/corps': viewCorps,
   '/biblio': viewBiblio, '/exo': viewExo, '/creer': viewCreer, '/profil': viewProfil,
 };
@@ -886,6 +1018,56 @@ const ACTIONS = {
     saveSettings(); toast('Nouveau cycle lancé'); location.hash = '#/cycles';
   },
   edDel: (d) => editSessions((list) => list.splice(Number(d.i), 1)),
+  pickEx: (d) => {
+    let id = d.id;
+    if (d.lib) {
+      const x = S.lib.find((e) => e.id === d.id);
+      id = `lib_${x.id}`.slice(0, 64);
+      S.settings.custom[id] = { name: x.name, muscles: x.primaryMuscles.map((m) => MUSCLES_FR[m] || m).join(', '), img: x.id, type: 'reps', load: !['body only', 'bands', 'null'].includes(String(x.equipment)), step: 2.5, cue: x.instructions.join(' '), alt: [] };
+    }
+    const ex = getEx(id);
+    editSessions((list) => {
+      if (d.mode === 'replace' && list[Number(d.i)]) list[Number(d.i)].e = id;
+      else list.push({ e: id, s: 3, r: ex.type === 'time' ? 30 : ex.type === 'cardio' ? 8 : 10 });
+    });
+    S.ui.pickQ = ''; toast(d.mode === 'replace' ? 'Exercice remplacé' : 'Exercice ajouté'); location.hash = '#/seances';
+  },
+  coachChip: (d) => { S.ui.coachDraft = d.t; render(); document.getElementById('coachIn')?.focus(); },
+  coachSend: async () => {
+    const text = (S.ui.coachDraft || '').trim();
+    if (!text || S.coach.loading) return;
+    S.coach.messages.push({ role: 'user', text });
+    S.ui.coachDraft = ''; S.coach.loading = true; render();
+    try {
+      const r = await api('coach', { method: 'POST', body: { text, context: coachContext() } });
+      S.coach.messages.push(r);
+    } catch (e) { S.coach.messages.pop(); S.ui.coachDraft = text; toast(e.message); }
+    S.coach.loading = false; render();
+    window.scrollTo(0, document.body.scrollHeight);
+  },
+  coachClear: async () => { if (!confirm('Effacer toute la conversation avec le coach ?')) return; try { await api('coach', { method: 'DELETE' }); S.coach.messages = []; render(); } catch (e) { toast(e.message); } },
+  askCoachSession: () => { const k = S.ui.editKey || 'A'; const v = S.ui.editVersion || 'top'; S.ui.coachDraft = `Peux-tu améliorer ma séance ${k} en version ${VERSIONS[v].label} ? `; location.hash = '#/coach'; },
+  askCoachLive: () => { const L = getLive(); const it = L.items[L.idx]; S.ui.coachDraft = `Je suis en pleine séance ${L.session} (${VERSIONS[L.version].label}), exercice ${getEx(it.e).name} : `; location.hash = '#/coach'; },
+  applyProposal: (d) => {
+    const m = S.coach.messages.find((x) => String(x.id) === String(d.id));
+    if (!m?.proposal) return;
+    const p = m.proposal;
+    if (p.type === 'seance') {
+      const ok = p.exercices.filter((x) => EXERCISES[x.e] || S.settings.custom[x.e]);
+      if (!ok.length) return toast('Aucun exercice reconnu dans la proposition');
+      if (!S.settings.sessions) S.settings.sessions = clone(SESSIONS);
+      S.settings.sessions[p.session][p.version] = ok.map((x) => ({ e: x.e, s: x.s, r: x.r }));
+      if (p.nom) S.settings.sessions[p.session].name = p.nom;
+    } else {
+      const info = cycleInfo(); const idx = p.bloc - 1;
+      if (idx <= info.bi && !info.finished) return toast('Ce bloc a déjà commencé : on ne change que les blocs à venir');
+      const c = curCycle();
+      while (c.blocks.length <= idx && c.blocks.length < 6) c.blocks.push({ tpl: p.blocType });
+      if (c.blocks[idx]) c.blocks[idx].tpl = p.blocType;
+    }
+    S.settings.appliedProposals = [...(S.settings.appliedProposals || []), m.id].slice(-200);
+    saveSettings(); toast('Appliqué'); render();
+  },
   edMove: (d) => editSessions((list) => { const i = Number(d.i), j = i + Number(d.d); [list[i], list[j]] = [list[j], list[i]]; }),
   edReset: () => { if (confirm('Revenir aux séances d’origine ? Tes modifications seront perdues.')) { S.settings.sessions = null; saveSettings(); render(); } },
   saveReview: () => {
@@ -947,6 +1129,8 @@ const ACTIONS = {
     }
     if (['fatigue', 'pain', 'sleep', 'mood'].includes(name)) return updLive((L) => { L.finish = L.finish || { painZones: [] }; L.finish[name] = value; if (name === 'pain' && value === '0') L.finish.painZones = []; });
     if (name === 'rir') return updLive((L) => { L.items[L.idx].rir = Number(value); });
+    if (name.startsWith('blk-')) { curCycle().blocks[Number(name.slice(4))].tpl = value; saveSettings(); render(); toast('Bloc modifié'); return; }
+    if (name === 'pfLevel') { S.settings.profile = { ...(S.settings.profile || {}), level: value }; saveSettings(); render(); return; }
     if (name === 'session') S.ui.session = value;
     else if (name === 'perWeek') { S.settings.perWeek = Number(value); curCycle().perWeek = Number(value); saveSettings(); }
     else if (name === 'nextMacro') S.ui.nextMacro = value;
@@ -999,6 +1183,10 @@ document.addEventListener('input', (e) => {
   if (b.startsWith('m-')) { S.ui.measure[b.slice(2)] = v; return; }
   if (b.startsWith('c-')) { S.ui.create[b.slice(2)] = v; return; }
   if (b === 'hour') { S.settings.hour = v; saveSettings(); return; }
+  if (b.startsWith('pf-')) { S.settings.profile = { ...(S.settings.profile || {}), [b.slice(3)]: v }; clearTimeout(S.ui.pfT); S.ui.pfT = setTimeout(saveSettings, 700); return; }
+  if (b === 'edName') { if (!S.settings.sessions) S.settings.sessions = clone(SESSIONS); S.settings.sessions[S.ui.editKey || 'A'].name = v.slice(0, 60) || `Séance ${S.ui.editKey || 'A'}`; clearTimeout(S.ui.edT); S.ui.edT = setTimeout(saveSettings, 700); return; }
+  if (b === 'pickQ') { S.ui.pickQ = v; clearTimeout(S.ui.libT); S.ui.libT = setTimeout(render, 250); return; }
+  if (b === 'coachDraft') { S.ui.coachDraft = v; return; }
   if (b === 'libQ') { S.ui.libQ = v; clearTimeout(S.ui.libT); S.ui.libT = setTimeout(render, 200); return; }
   if (b === 'libMuscle' || b === 'libEquip') { S.ui[b] = v; render(); return; }
   if (b === 'edAdd') { if (v) editSessions((list) => list.push({ e: v, s: 3, r: getEx(v).type === 'time' ? 30 : getEx(v).type === 'cardio' ? 8 : 10 })); return; }

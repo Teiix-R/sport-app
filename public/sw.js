@@ -1,5 +1,5 @@
 // Garde l'appli utilisable sans réseau. Les données passent par /api et ne sont jamais mises en cache ici.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = ['/', '/index.html', '/app.css', '/app.js', '/program.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

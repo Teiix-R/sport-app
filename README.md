@@ -19,6 +19,20 @@ Adresse : https://sport.heybruno.fr — projet `sport-app` du Docker Manager Hos
 
 **Mettre à jour :** pousser sur `main`, puis redémarrer le projet `sport-app` (hPanel › VPS › Docker Manager, ou demander à Claude). Le conteneur récupère la dernière version à chaque démarrage.
 
+## Activer le coach
+
+Le coach utilise Claude via l’API Anthropic, payée à l’usage.
+
+1. Crée une clé sur https://console.anthropic.com (Settings › API Keys) et fixe une limite de dépense mensuelle.
+2. Ajoute-la au projet `sport-app` du Docker Manager, dans ses variables d’environnement, en gardant la ligne existante :
+   ```
+   INVITE_CODE=…
+   ANTHROPIC_API_KEY=sk-ant-…
+   ```
+3. Redéploie le projet. Ne mets jamais la clé dans le code ni sur GitHub.
+
+Réglages facultatifs : `COACH_MODEL` (modèle, par défaut `claude-sonnet-5-5`), `COACH_DAILY_LIMIT` (messages par personne et par jour, 40 par défaut).
+
 ## Mettre en ligne sur un autre serveur (Docker)
 
 Il te faut : un VPS avec Docker, et un nom de domaine (ou sous-domaine) qui pointe vers l’IP du VPS (enregistrement DNS de type A).

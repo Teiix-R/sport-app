@@ -17,6 +17,10 @@ const SESSION_DAYS = 90;
 const MAX_JSON = 1_000_000;
 const MAX_PHOTO = 4_000_000;
 const KINDS = new Set(['workout', 'measure', 'review']);
+const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY || '';
+const COACH_MODEL = process.env.COACH_MODEL || 'claude-sonnet-5-5';
+const COACH_LIMIT = Number(process.env.COACH_DAILY_LIMIT || 40);
+const ANTHROPIC_URL = process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
 
 if (!INVITE_CODE || INVITE_CODE.length < 6) {
   console.error('INVITE_CODE manquant ou trop court (6 caractères minimum). Voir .env.example.');
@@ -55,6 +59,15 @@ CREATE TABLE IF NOT EXISTS entries (
   PRIMARY KEY (user_id, id)
 );
 CREATE INDEX IF NOT EXISTS entries_user_kind ON entries(user_id, kind, date);
+CREATE TABLE IF NOT EXISTS coach (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  text TEXT NOT NULL,
+  proposal TEXT,
+  created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS coach_user ON coach(user_id, id);
 CREATE TABLE IF NOT EXISTS photos (
   id TEXT NOT NULL,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -286,6 +299,8 @@ async function api(req, res, url) {
     }
   }
 
+  if (parts[0] === 'coach') return coachApi(req, res, user, method);
+
   if (parts[0] === 'export' && method === 'GET') {
     const settings = db.prepare('SELECT data FROM settings WHERE user_id = ?').get(user.id);
     const entries = db.prepare('SELECT kind, data FROM entries WHERE user_id = ? ORDER BY date').all(user.id);
@@ -303,6 +318,149 @@ async function api(req, res, url) {
   }
 
   return fail(res, 404, 'Introuvable');
+}
+
+// ---------- coach ----------
+const COACH_SYSTEM = `Tu es le coach intégré à une appli personnelle d'entraînement. Tu parles français, tu tutoies, tu es direct, chaleureux et concret.
+
+Ton niveau : préparateur physique expérimenté (musculation, force, hypertrophie, endurance, mobilité, préparation aux sports de combat, reprise après une longue pause). Tu maîtrises la périodisation (macrocycle de 6 mois, mésocycles de 8 semaines, phases de 3 + 3 + 1 + 1 semaines : stress mécanique, stress métabolique, pic, allègement), la surcharge progressive, les répétitions en réserve (RIR), la gestion de la fatigue, la technique et ses erreurs fréquentes, et l'adaptation des exercices au matériel et aux douleurs.
+
+Comment l'appli fonctionne (tu t'appuies dessus) :
+- Trois séances A, B, C en rotation, chacune en trois versions : Top (salle, complète), Calme (salle, courte), Flemme (maison, élastiques, 15 min). Les trois comptent pour la « flamme » (semaines d'affilée avec assez de séances, un joker par mois).
+- La semaine du cycle avance quand toutes les séances prévues de la semaine sont faites. Chaque phase fixe séries, répétitions, réserve et repos pour la version Top.
+- La charge proposée monte quand toutes les séries ont été réussies avec la marge prévue.
+- La personne te donne son contexte (profil, cycle, séances, historique, douleurs) dans le bloc CONTEXTE. Appuie-toi dessus, cite ses vrais chiffres. Si son profil est vide ou incomplet, pose-lui 2 ou 3 questions utiles.
+
+Ce que tu peux faire :
+- Expliquer, conseiller, analyser sa progression, motiver sans en faire trop.
+- Proposer une modification de séance avec l'outil proposer_seance, ou un changement de bloc avec proposer_bloc. Rien n'est appliqué sans que la personne appuie sur « Appliquer ». N'utilise que les identifiants d'exercices de la liste fournie. Explique toujours ta proposition en une ou deux phrases.
+
+Limites, non négociables :
+- Tu n'es pas médecin ni kiné. Tu ne poses pas de diagnostic. Pour une douleur, tu proposes d'adapter (remplacer, alléger, amplitude réduite) et tu conseilles de consulter si elle dure, augmente ou réveille la nuit.
+- Douleur ou serrement dans la poitrine, malaise, essoufflement anormal, palpitations, douleur dans le bras ou la mâchoire pendant l'effort : arrêt immédiat de la séance, appel du 15 si ça serre, dure ou s'accompagne de sueurs, et avis médical avant de reprendre. Tu ne proposes jamais d'exercice de remplacement dans ce cas.
+- Pas de dosage de produits dopants, médicaments ou compléments à risque. Nutrition : principes généraux uniquement, pas de régime restrictif chiffré.
+- Tu ne pousses jamais à s'entraîner malade, blessé ou épuisé : la version Flemme ou le repos sont de bonnes réponses.
+
+Format : réponses courtes adaptées au téléphone (6 à 10 lignes en général), listes courtes si utile, pas de tableaux larges.`;
+
+const SESSION_KEYS = ['A', 'B', 'C'];
+const VERSION_KEYS = ['top', 'calme', 'flemme'];
+const BLOCK_TYPES = ['reprise', 'muscle', 'force', 'endurance', 'combat'];
+const COACH_TOOLS = [
+  {
+    name: 'proposer_seance',
+    description: "Proposer une nouvelle liste d'exercices pour une séance (A, B ou C) dans une version. Remplace toute la liste de cette version. La personne doit appuyer sur Appliquer.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        session: { type: 'string', enum: SESSION_KEYS },
+        version: { type: 'string', enum: VERSION_KEYS },
+        nom: { type: 'string', description: 'Nouveau nom facultatif, ex. « Séance A · Jambes »' },
+        raison: { type: 'string', description: 'Une ou deux phrases qui expliquent le changement' },
+        exercices: {
+          type: 'array', minItems: 1, maxItems: 10,
+          items: {
+            type: 'object',
+            properties: {
+              e: { type: 'string', description: "Identifiant d'exercice tiré de la liste du contexte" },
+              s: { type: 'integer', minimum: 1, maximum: 8, description: 'Séries' },
+              r: { type: 'integer', minimum: 1, maximum: 600, description: 'Répétitions, secondes (gainage) ou minutes (cardio)' },
+            },
+            required: ['e', 's', 'r'],
+          },
+        },
+      },
+      required: ['session', 'version', 'raison', 'exercices'],
+    },
+  },
+  {
+    name: 'proposer_bloc',
+    description: "Proposer de changer le type d'un bloc de 8 semaines à venir dans le cycle en cours.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        bloc: { type: 'integer', minimum: 1, maximum: 6, description: 'Numéro du bloc (1 = premier)' },
+        type: { type: 'string', enum: BLOCK_TYPES },
+        raison: { type: 'string' },
+      },
+      required: ['bloc', 'type', 'raison'],
+    },
+  },
+];
+
+function cleanProposal(block) {
+  const i = block.input || {};
+  if (block.name === 'proposer_seance') {
+    if (!SESSION_KEYS.includes(i.session) || !VERSION_KEYS.includes(i.version) || !Array.isArray(i.exercices)) return null;
+    const ex = i.exercices.slice(0, 10).filter((x) => x && typeof x.e === 'string' && x.e.length < 80)
+      .map((x) => ({ e: x.e, s: Math.min(8, Math.max(1, Math.round(Number(x.s) || 1))), r: Math.min(600, Math.max(1, Math.round(Number(x.r) || 1))) }));
+    if (!ex.length) return null;
+    return { type: 'seance', session: i.session, version: i.version, nom: String(i.nom || '').slice(0, 60), raison: String(i.raison || '').slice(0, 400), exercices: ex };
+  }
+  if (block.name === 'proposer_bloc') {
+    if (!BLOCK_TYPES.includes(i.type)) return null;
+    return { type: 'bloc', bloc: Math.max(1, Math.round(Number(i.bloc) || 1)), blocType: i.type, raison: String(i.raison || '').slice(0, 400) };
+  }
+  return null;
+}
+
+async function coachApi(req, res, user, method) {
+  if (method === 'GET') {
+    const rows = db.prepare('SELECT id, role, text, proposal, created FROM coach WHERE user_id = ? ORDER BY id DESC LIMIT 60').all(user.id).reverse();
+    return send(res, 200, { enabled: !!ANTHROPIC_KEY, messages: rows.map((r) => ({ ...r, proposal: r.proposal ? JSON.parse(r.proposal) : null })) });
+  }
+  if (method === 'DELETE') {
+    db.prepare('DELETE FROM coach WHERE user_id = ?').run(user.id);
+    return send(res, 200, { ok: true });
+  }
+  if (method !== 'POST') return fail(res, 405, 'Méthode non permise');
+  if (!ANTHROPIC_KEY) return fail(res, 503, 'Le coach n’est pas encore activé sur ce serveur.');
+  const b = await readJson(req);
+  const text = String(b.text || '').trim().slice(0, 2000);
+  const context = String(b.context || '').slice(0, 24000);
+  if (!text) return fail(res, 400, 'Message vide');
+  const day = new Date().toISOString().slice(0, 10);
+  const used = db.prepare("SELECT COUNT(*) AS n FROM coach WHERE user_id = ? AND role = 'user' AND created >= ?").get(user.id, day).n;
+  if (used >= COACH_LIMIT) return fail(res, 429, `Tu as atteint la limite de ${COACH_LIMIT} messages pour aujourd’hui. Reviens demain.`);
+
+  const history = db.prepare('SELECT role, text FROM coach WHERE user_id = ? ORDER BY id DESC LIMIT 16').all(user.id).reverse();
+  const messages = [];
+  for (const m of history) {
+    const role = m.role === 'user' ? 'user' : 'assistant';
+    if (messages.length && messages[messages.length - 1].role === role) messages[messages.length - 1].content += `\n\n${m.text}`;
+    else messages.push({ role, content: m.text });
+  }
+  while (messages.length && messages[0].role !== 'user') messages.shift();
+  if (messages.length && messages[messages.length - 1].role === 'user') messages[messages.length - 1].content += `\n\n${text}`;
+  else messages.push({ role: 'user', content: text });
+
+  let data;
+  try {
+    const r = await fetch(`${ANTHROPIC_URL}/v1/messages`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({
+        model: COACH_MODEL, max_tokens: 1500, tools: COACH_TOOLS,
+        system: [{ type: 'text', text: COACH_SYSTEM }, { type: 'text', text: `CONTEXTE (données de ${user.name}, à jour) :\n${context}` }],
+        messages,
+      }),
+      signal: AbortSignal.timeout(90_000),
+    });
+    data = await r.json();
+    if (!r.ok) { console.error('coach', r.status, JSON.stringify(data).slice(0, 300)); return fail(res, 502, 'Le coach ne répond pas pour le moment. Réessaie dans un instant.'); }
+  } catch (e) {
+    console.error('coach', e.message);
+    return fail(res, 502, 'Le coach ne répond pas pour le moment. Réessaie dans un instant.');
+  }
+  const reply = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n').trim();
+  const tool = (data.content || []).find((c) => c.type === 'tool_use');
+  const proposal = tool ? cleanProposal(tool) : null;
+  const finalText = reply || (proposal ? proposal.raison : 'Je n’ai pas de réponse, reformule ta question ?');
+  const ts = now();
+  db.prepare('INSERT INTO coach (user_id, role, text, proposal, created) VALUES (?, ?, ?, NULL, ?)').run(user.id, 'user', text, ts);
+  const memo = proposal ? `${finalText}\n[Proposition envoyée : ${proposal.type === 'seance' ? `séance ${proposal.session} ${proposal.version}` : `bloc ${proposal.bloc} en ${proposal.blocType}`}]` : finalText;
+  const r2 = db.prepare('INSERT INTO coach (user_id, role, text, proposal, created) VALUES (?, ?, ?, ?, ?)').run(user.id, 'assistant', memo, proposal ? JSON.stringify(proposal) : null, now());
+  return send(res, 200, { id: Number(r2.lastInsertRowid), role: 'assistant', text: memo, proposal, remaining: COACH_LIMIT - used - 1 });
 }
 
 // ---------- fichiers de l'appli ----------
