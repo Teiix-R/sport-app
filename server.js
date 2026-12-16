@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { EXERCISES } from './public/program.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
@@ -18,8 +19,10 @@ const MAX_JSON = 1_000_000;
 const MAX_PHOTO = 4_000_000;
 const KINDS = new Set(['workout', 'measure', 'review']);
 const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY || '';
-const COACH_MODEL = process.env.COACH_MODEL || 'claude-sonnet-5-5';
-const COACH_LIMIT = Number(process.env.COACH_DAILY_LIMIT || 40);
+// Coach : réglé pour coûter peu. Modèle économe, réponses courtes, plafonds par personne et pour tout le serveur.
+const COACH_MODEL = process.env.COACH_MODEL || 'claude-haiku-5-5';
+const COACH_LIMIT = Number(process.env.COACH_DAILY_LIMIT || 20);
+const COACH_MONTHLY_TOKENS = Number(process.env.COACH_MONTHLY_TOKENS || 3_000_000);
 const ANTHROPIC_URL = process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
 
 if (!INVITE_CODE || INVITE_CODE.length < 6) {
@@ -68,6 +71,12 @@ CREATE TABLE IF NOT EXISTS coach (
   created TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS coach_user ON coach(user_id, id);
+CREATE TABLE IF NOT EXISTS coach_usage (
+  month TEXT PRIMARY KEY,
+  input INTEGER NOT NULL DEFAULT 0,
+  output INTEGER NOT NULL DEFAULT 0,
+  calls INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS photos (
   id TEXT NOT NULL,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -341,7 +350,10 @@ Limites, non négociables :
 - Pas de dosage de produits dopants, médicaments ou compléments à risque. Nutrition : principes généraux uniquement, pas de régime restrictif chiffré.
 - Tu ne pousses jamais à s'entraîner malade, blessé ou épuisé : la version Flemme ou le repos sont de bonnes réponses.
 
-Format : réponses courtes adaptées au téléphone (6 à 10 lignes en général), listes courtes si utile, pas de tableaux larges.`;
+Format : réponses courtes adaptées au téléphone (5 à 8 lignes, plus seulement si on te le demande), listes courtes si utile, pas de tableaux. Va droit au but.`;
+
+const CATALOG = 'Exercices de base de l’appli (id : nom, muscles, type ; les exercices perso de la personne sont dans son contexte) :\n' +
+  Object.entries(EXERCISES).map(([id, e]) => `- ${id} : ${e.name} (${e.muscles}, ${e.type})`).join('\n');
 
 const SESSION_KEYS = ['A', 'B', 'C'];
 const VERSION_KEYS = ['top', 'calme', 'flemme'];
@@ -422,8 +434,11 @@ async function coachApi(req, res, user, method) {
   const day = new Date().toISOString().slice(0, 10);
   const used = db.prepare("SELECT COUNT(*) AS n FROM coach WHERE user_id = ? AND role = 'user' AND created >= ?").get(user.id, day).n;
   if (used >= COACH_LIMIT) return fail(res, 429, `Tu as atteint la limite de ${COACH_LIMIT} messages pour aujourd’hui. Reviens demain.`);
+  const month = day.slice(0, 7);
+  const u = db.prepare('SELECT input, output FROM coach_usage WHERE month = ?').get(month) || { input: 0, output: 0 };
+  if (u.input + u.output >= COACH_MONTHLY_TOKENS) return fail(res, 429, 'Le coach a atteint son budget du mois. Il revient le 1er du mois prochain.');
 
-  const history = db.prepare('SELECT role, text FROM coach WHERE user_id = ? ORDER BY id DESC LIMIT 16').all(user.id).reverse();
+  const history = db.prepare('SELECT role, text FROM coach WHERE user_id = ? ORDER BY id DESC LIMIT 8').all(user.id).reverse();
   const messages = [];
   for (const m of history) {
     const role = m.role === 'user' ? 'user' : 'assistant';
@@ -440,8 +455,12 @@ async function coachApi(req, res, user, method) {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
-        model: COACH_MODEL, max_tokens: 1500, tools: COACH_TOOLS,
-        system: [{ type: 'text', text: COACH_SYSTEM }, { type: 'text', text: `CONTEXTE (données de ${user.name}, à jour) :\n${context}` }],
+        model: COACH_MODEL, max_tokens: 700, tools: COACH_TOOLS,
+        system: [
+          { type: 'text', text: COACH_SYSTEM },
+          { type: 'text', text: CATALOG, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: `CONTEXTE (données de ${user.name}, à jour) :\n${context}` },
+        ],
         messages,
       }),
       signal: AbortSignal.timeout(90_000),
@@ -452,6 +471,9 @@ async function coachApi(req, res, user, method) {
     console.error('coach', e.message);
     return fail(res, 502, 'Le coach ne répond pas pour le moment. Réessaie dans un instant.');
   }
+  const us = data.usage || {};
+  db.prepare('INSERT INTO coach_usage (month, input, output, calls) VALUES (?, ?, ?, 1) ON CONFLICT(month) DO UPDATE SET input = input + excluded.input, output = output + excluded.output, calls = calls + 1')
+    .run(month, (us.input_tokens || 0) + (us.cache_creation_input_tokens || 0) + Math.round((us.cache_read_input_tokens || 0) / 10), us.output_tokens || 0);
   const reply = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n').trim();
   const tool = (data.content || []).find((c) => c.type === 'tool_use');
   const proposal = tool ? cleanProposal(tool) : null;

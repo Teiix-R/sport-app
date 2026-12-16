@@ -31,7 +31,7 @@ Le coach utilise Claude via l’API Anthropic, payée à l’usage.
    ```
 3. Redéploie le projet. Ne mets jamais la clé dans le code ni sur GitHub.
 
-Réglages facultatifs : `COACH_MODEL` (modèle, par défaut `claude-sonnet-5-5`), `COACH_DAILY_LIMIT` (messages par personne et par jour, 40 par défaut).
+Réglages facultatifs : `COACH_MODEL` (modèle, par défaut `claude-haiku-5-5`, le plus économe), `COACH_DAILY_LIMIT` (messages par personne et par jour, 20 par défaut), `COACH_MONTHLY_TOKENS` (plafond mensuel pour tout le serveur, 3 millions de jetons par défaut).
 
 ## Mettre en ligne sur un autre serveur (Docker)
 
