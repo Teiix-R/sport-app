@@ -1,0 +1,26 @@
+# Projet "sport-app" du Docker Manager Hostinger (VPS srv1967948).
+# Au démarrage, le conteneur récupère la dernière version de la branche main, puis lance l'appli.
+# Mettre à jour = pousser sur main, puis redémarrer le projet.
+# Le serveur web qg-porte (Caddy) envoie sport.heybruno.fr vers sport-app:3000.
+services:
+  app:
+    image: node:22-alpine
+    restart: unless-stopped
+    environment:
+      INVITE_CODE: ${INVITE_CODE}
+      TRUST_PROXY: "1"
+      DATA_DIR: /data
+      PORT: "3000"
+      REPO: https://github.com/Teiix-R/sport-app.git
+    volumes:
+      - /opt/sport-app/code:/app
+      - /opt/sport-app/data:/data
+    working_dir: /app
+    command: ["sh", "-c", "apk add -q git >/dev/null; git config --global --add safe.directory /app; test -d /app/.git || git clone -q --depth 1 $$REPO /app; (git -C /app fetch -q --depth 1 origin main && git -C /app reset -q --hard origin/main) || echo 'Mise a jour impossible, version locale gardee'; exec node --disable-warning=ExperimentalWarning server.js"]
+    networks:
+      qg:
+        aliases: [sport-app]
+networks:
+  qg:
+    external: true
+    name: qg-agents_default

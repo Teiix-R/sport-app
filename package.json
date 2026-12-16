@@ -1,0 +1,12 @@
+{
+  "name": "appli-sport",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Appli personnelle de suivi d'entraînement, avec comptes séparés.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "INVITE_CODE=test-local SECURE_COOKIE=false node --watch server.js"
+  }
+}
