@@ -677,16 +677,98 @@ async function loadCoach() {
 function md(t) {
   return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^[-•] (.*)$/gm, '• $1').replace(/\n/g, '<br>');
 }
-function proposalCard(m) {
-  const p = m.proposal;
-  const applied = (S.settings.appliedProposals || []).includes(m.id);
-  if (p.type === 'seance') {
-    return `<div class="card accent"><span class="card-title">Proposition : ${esc(p.nom || `Séance ${p.session}`)} · ${esc(VERSIONS[p.version]?.label || p.version)}</span>
-      ${p.exercices.map((x, i) => `<div class="small">${i + 1}. ${esc(getEx(x.e).name)} <span class="muted">${x.s} × ${x.r}${getEx(x.e).type === 'time' ? ' s' : getEx(x.e).type === 'cardio' ? ' min' : ''}</span>${!EXERCISES[x.e] && !S.settings.custom[x.e] ? ' <span class="error">(inconnu, ignoré)</span>' : ''}</div>`).join('')}
-      ${applied ? '<span class="small"><b>Appliqué ✓</b></span>' : `<button class="btn small" data-act="applyProposal" data-id="${m.id}">Appliquer</button>`}</div>`;
+const TYPE_FR = { reps: 'répétitions', time: 'secondes', cardio: 'minutes' };
+function planNames(plan) {
+  const created = {};
+  for (const p of plan) if (p.type === 'exercice') created[p.id] = p.nom;
+  const name = (id) => created[id] || (EXERCISES[id] || S.settings.custom[id] ? getEx(id).name : null);
+  return { created, name, label: (id) => esc(name(id) || id) + (name(id) ? '' : ' <span class="error">(inconnu, ignoré)</span>') };
+}
+function describeProposal(p, N) {
+  const v = (k) => esc(VERSIONS[k]?.label || k);
+  const exLine = (x, i) => `<div class="small">${i + 1}. ${N.label(x.e)} <span class="muted">${x.s} × ${x.r}</span></div>`;
+  switch (p.type) {
+    case 'exercice': return `<div class="stack" style="gap:4px"><b>Nouvel exercice : ${esc(p.nom)}</b><span class="small muted">${esc(p.muscles)}, mesuré en ${TYPE_FR[p.exType]}${p.charge ? ', avec charge' : ''}</span><span class="small">${esc(p.consigne)}</span>${p.ajouter_a ? `<span class="small">Placé dans la séance ${esc(p.ajouter_a.session)} ${v(p.ajouter_a.version)}, ${p.ajouter_a.s} × ${p.ajouter_a.r}</span>` : ''}</div>`;
+    case 'seance': return `<div class="stack" style="gap:4px"><b>${esc(p.nom || `Séance ${p.session}`)}, version ${v(p.version)}, réécrite</b>${p.exercices.map(exLine).join('')}</div>`;
+    case 'retouche': {
+      const cur = clone(sessionsDef()[p.session][p.version]);
+      const lines = p.operations.map((o) => {
+        const tgt = o.numero && cur[o.numero - 1] ? esc(getEx(cur[o.numero - 1].e).name) : `n° ${o.numero ?? '?'}`;
+        const sr = o.s && o.r ? ` (${o.s} × ${o.r})` : o.s ? ` (${o.s} séries)` : o.r ? ` (${o.r})` : '';
+        const out = { ajouter: `Ajouter ${N.label(o.e)}${sr}${o.position ? ` en position ${o.position}` : ''}`, retirer: `Retirer ${tgt}`, remplacer: `Remplacer ${tgt} par ${N.label(o.e)}${sr}`, regler: `${tgt} : ${[o.s ? `${o.s} séries` : '', o.r ? `${o.r} ${TYPE_FR[getEx(cur[o.numero - 1]?.e).type] || 'répétitions'}` : ''].filter(Boolean).join(', ')}`, deplacer: `Déplacer ${tgt} en position ${o.position ?? '?'}` }[o.op];
+        if (o.op === 'ajouter' && o.e) cur.splice(o.position ? o.position - 1 : cur.length, 0, { e: o.e });
+        if (o.op === 'retirer' && o.numero) cur.splice(o.numero - 1, 1);
+        if (o.op === 'remplacer' && cur[o.numero - 1] && o.e) cur[o.numero - 1].e = o.e;
+        return `<div class="small">• ${out}</div>`;
+      }).join('');
+      return `<div class="stack" style="gap:4px"><b>Séance ${esc(p.session)}, version ${v(p.version)}</b>${lines}</div>`;
+    }
+    case 'rythme': return `<b>Passer à ${p.perWeek} séances par semaine</b>`;
+    case 'decalage': return `<b>${p.semaines < 0 ? 'Reculer' : 'Avancer'} de ${plural(Math.abs(p.semaines), 'semaine', 'semaines')} dans le cycle</b>`;
+    case 'bloc': return `<b>Bloc ${p.bloc} : ${esc(BLOCK_TEMPLATES[p.blocType]?.name || p.blocType)}</b>`;
+    case 'cycle': {
+      const blocs = p.blocs.length ? p.blocs : MACRO_TEMPLATES[p.objectif].blocks;
+      return `<div class="stack" style="gap:4px"><b>Nouveau cycle : ${esc(p.nom || MACRO_TEMPLATES[p.objectif].name)}</b><span class="small">${p.perWeek} séances par semaine, ${blocs.length * 8} semaines</span><span class="small muted">${blocs.map((b) => esc(BLOCK_TEMPLATES[b].name)).join(' → ')}</span>${p.seances.map((x) => `<span class="small">Séance ${esc(x.session)} ${v(x.version)} : ${x.exercices.map((e) => N.label(e.e)).join(', ')}</span>`).join('')}</div>`;
+    }
+    default: return '';
   }
-  return `<div class="card accent"><span class="card-title">Proposition : bloc ${p.bloc} → ${esc(BLOCK_TEMPLATES[p.blocType]?.name || p.blocType)}</span><span class="small">${esc(p.raison)}</span>
-    ${applied ? '<span class="small"><b>Appliqué ✓</b></span>' : `<button class="btn small" data-act="applyProposal" data-id="${m.id}">Appliquer</button>`}</div>`;
+}
+function proposalCard(m) {
+  const plan = Array.isArray(m.proposal) ? m.proposal : [m.proposal];
+  const applied = (S.settings.appliedProposals || []).includes(m.id);
+  const N = planNames(plan);
+  return `<div class="card accent"><span class="card-title">${plan.length > 1 ? `Plan en ${plan.length} changements` : 'Proposition'}</span>
+    ${plan.map((p) => `<div style="padding:8px 0;border-top:1px solid var(--line)">${describeProposal(p, N)}</div>`).join('')}
+    ${applied ? '<span class="small"><b>Traité ✓</b></span>' : `<div class="row"><button class="btn small grow" data-act="applyProposal" data-id="${m.id}">${plan.length > 1 ? 'Tout appliquer' : 'Appliquer'}</button><button class="btn ghost small" data-act="ignoreProposal" data-id="${m.id}">Ignorer</button></div>`}</div>`;
+}
+function applyPlan(plan) {
+  const st = clone(S.settings);
+  st.custom = st.custom || {};
+  const sess = () => st.sessions || (st.sessions = clone(SESSIONS));
+  const known = (id) => !!(EXERCISES[id] || st.custom[id]);
+  const defR = (id) => { const t = EXERCISES[id]?.type || st.custom[id]?.type; return t === 'time' ? 30 : t === 'cardio' ? 8 : 10; };
+  const skipped = [];
+  const info = cycleInfo();
+  for (const p of plan) {
+    if (p.type === 'exercice') {
+      st.custom[p.id] = { name: p.nom, muscles: p.muscles, cue: p.consigne, type: p.exType, load: p.charge && p.exType === 'reps', step: 2.5, alt: [], byCoach: true };
+      if (p.ajouter_a) { const list = sess()[p.ajouter_a.session][p.ajouter_a.version]; list.splice(p.ajouter_a.position ? p.ajouter_a.position - 1 : list.length, 0, { e: p.id, s: p.ajouter_a.s, r: p.ajouter_a.r }); }
+    } else if (p.type === 'seance') {
+      const ex = p.exercices.filter((x) => known(x.e));
+      if (!ex.length) { skipped.push(`séance ${p.session}`); continue; }
+      sess()[p.session][p.version] = ex.map((x) => ({ e: x.e, s: x.s, r: x.r }));
+      if (p.nom) sess()[p.session].name = p.nom;
+    } else if (p.type === 'retouche') {
+      const list = sess()[p.session][p.version];
+      for (const o of p.operations) {
+        const i = (o.numero || 0) - 1;
+        if (o.op === 'ajouter' && o.e && known(o.e)) list.splice(o.position ? Math.min(o.position - 1, list.length) : list.length, 0, { e: o.e, s: o.s || 3, r: o.r || defR(o.e) });
+        else if (o.op === 'retirer' && list[i] && list.length > 1) list.splice(i, 1);
+        else if (o.op === 'remplacer' && list[i] && o.e && known(o.e)) { list[i].e = o.e; if (o.s) list[i].s = o.s; if (o.r) list[i].r = o.r; }
+        else if (o.op === 'regler' && list[i]) { if (o.s) list[i].s = o.s; if (o.r) list[i].r = o.r; }
+        else if (o.op === 'deplacer' && list[i] && o.position) { const [x] = list.splice(i, 1); list.splice(Math.min(o.position - 1, list.length), 0, x); }
+        else skipped.push(`${o.op} n° ${o.numero ?? '?'}`);
+      }
+    } else if (p.type === 'rythme') {
+      st.perWeek = p.perWeek; st.cycles[st.cycles.length - 1].perWeek = p.perWeek;
+    } else if (p.type === 'decalage') {
+      const c = st.cycles[st.cycles.length - 1]; const per = c.perWeek || st.perWeek;
+      const done = workouts().filter((w) => w.cycleId === c.id).length;
+      c.offset = Math.max(-done, (c.offset || 0) + p.semaines * per);
+    } else if (p.type === 'bloc') {
+      const idx = p.bloc - 1; const c = st.cycles[st.cycles.length - 1];
+      if (idx <= info.bi && !info.finished) { skipped.push(`bloc ${p.bloc} déjà commencé`); continue; }
+      while (c.blocks.length <= idx && c.blocks.length < 6) c.blocks.push({ tpl: p.blocType });
+      if (c.blocks[idx]) c.blocks[idx].tpl = p.blocType;
+    } else if (p.type === 'cycle') {
+      const c = newCycle(p.objectif, today(), p.perWeek);
+      if (p.blocs.length) c.blocks = p.blocs.map((tpl) => ({ tpl }));
+      if (p.nom) c.name = p.nom;
+      st.cycles.push(c); st.perWeek = p.perWeek;
+      for (const x of p.seances) { const ex = x.exercices.filter((e) => known(e.e)); if (ex.length) { sess()[x.session][x.version] = ex.map((e) => ({ e: e.e, s: e.s, r: e.r })); if (x.nom) sess()[x.session].name = x.nom; } }
+    }
+  }
+  return { st, skipped };
 }
 function viewCoach() {
   if (!S.coach) { loadCoach(); return `<main class="page">${head('Ton préparateur, qui connaît tes séances', 'Coach')}<p class="muted">Chargement…</p></main>${tabs('#/coach')}`; }
@@ -1061,23 +1143,13 @@ const ACTIONS = {
   applyProposal: (d) => {
     const m = S.coach.messages.find((x) => String(x.id) === String(d.id));
     if (!m?.proposal) return;
-    const p = m.proposal;
-    if (p.type === 'seance') {
-      const ok = p.exercices.filter((x) => EXERCISES[x.e] || S.settings.custom[x.e]);
-      if (!ok.length) return toast('Aucun exercice reconnu dans la proposition');
-      if (!S.settings.sessions) S.settings.sessions = clone(SESSIONS);
-      S.settings.sessions[p.session][p.version] = ok.map((x) => ({ e: x.e, s: x.s, r: x.r }));
-      if (p.nom) S.settings.sessions[p.session].name = p.nom;
-    } else {
-      const info = cycleInfo(); const idx = p.bloc - 1;
-      if (idx <= info.bi && !info.finished) return toast('Ce bloc a déjà commencé : on ne change que les blocs à venir');
-      const c = curCycle();
-      while (c.blocks.length <= idx && c.blocks.length < 6) c.blocks.push({ tpl: p.blocType });
-      if (c.blocks[idx]) c.blocks[idx].tpl = p.blocType;
-    }
-    S.settings.appliedProposals = [...(S.settings.appliedProposals || []), m.id].slice(-200);
-    saveSettings(); toast('Appliqué'); render();
+    const plan = Array.isArray(m.proposal) ? m.proposal : [m.proposal];
+    const { st, skipped } = applyPlan(plan);
+    st.appliedProposals = [...(st.appliedProposals || []), m.id].slice(-200);
+    S.settings = st; saveSettings(); render();
+    toast(skipped.length ? `Appliqué, sauf : ${skipped.join(', ')}` : 'Appliqué');
   },
+  ignoreProposal: (d) => { S.settings.appliedProposals = [...(S.settings.appliedProposals || []), Number(d.id)].slice(-200); saveSettings(); render(); toast('Proposition ignorée'); },
   edMove: (d) => editSessions((list) => { const i = Number(d.i), j = i + Number(d.d); [list[i], list[j]] = [list[j], list[i]]; }),
   edReset: () => { if (confirm('Revenir aux séances d’origine ? Tes modifications seront perdues.')) { S.settings.sessions = null; saveSettings(); render(); } },
   saveReview: () => {

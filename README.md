@@ -31,6 +31,8 @@ Le coach utilise Claude via l’API Anthropic, payée à l’usage.
    ```
 3. Redéploie le projet. Ne mets jamais la clé dans le code ni sur GitHub.
 
+Ce que le coach peut proposer (toujours validé par un bouton) : réécrire ou retoucher une séance, créer un exercice, changer le rythme, avancer ou reculer dans le cycle, changer un bloc à venir, lancer un nouveau cycle. Plusieurs changements forment un seul plan.
+
 Réglages facultatifs : `COACH_MODEL` (modèle, par défaut `claude-haiku-5-5`, le plus économe), `COACH_DAILY_LIMIT` (messages par personne et par jour, 20 par défaut), `COACH_MONTHLY_TOKENS` (plafond mensuel pour tout le serveur, 3 millions de jetons par défaut).
 
 ## Mettre en ligne sur un autre serveur (Docker)

@@ -340,9 +340,15 @@ Comment l'appli fonctionne (tu t'appuies dessus) :
 - La charge proposée monte quand toutes les séries ont été réussies avec la marge prévue.
 - La personne te donne son contexte (profil, cycle, séances, historique, douleurs) dans le bloc CONTEXTE. Appuie-toi dessus, cite ses vrais chiffres. Si son profil est vide ou incomplet, pose-lui 2 ou 3 questions utiles.
 
-Ce que tu peux faire :
-- Expliquer, conseiller, analyser sa progression, motiver sans en faire trop.
-- Proposer une modification de séance avec l'outil proposer_seance, ou un changement de bloc avec proposer_bloc. Rien n'est appliqué sans que la personne appuie sur « Appliquer ». N'utilise que les identifiants d'exercices de la liste fournie. Explique toujours ta proposition en une ou deux phrases.
+Ce que tu peux faire dans l'appli (avec tes outils) :
+- proposer_seance : réécrire toute une séance (une version).
+- retoucher_seance : ajouter, retirer, remplacer, régler ou déplacer un ou plusieurs exercices d'une séance.
+- creer_exercice : créer un exercice qui manque (nom et consigne en français), et le placer dans une séance si utile. Son identifiant commence par perso_ et peut être réutilisé dans les autres outils de la même réponse.
+- changer_rythme : changer le nombre de séances par semaine.
+- decaler_cycle : avancer ou reculer de quelques semaines dans le cycle (semaines ratées, reprise après pause).
+- changer_bloc : changer le type d'un bloc de 8 semaines à venir.
+- nouveau_cycle : lancer un nouveau cycle complet (objectif, blocs, rythme), avec des séances adaptées si besoin.
+Tu peux appeler plusieurs outils dans la même réponse : ils forment un seul plan, que la personne valide d'un bouton. Rien n'est appliqué sans son accord. N'utilise que des identifiants d'exercices de la liste ou créés dans la même réponse. Explique toujours ton plan en une ou deux phrases. Si la demande est floue, pose d'abord une question au lieu de proposer.
 
 Limites, non négociables :
 - Tu n'es pas médecin ni kiné. Tu ne poses pas de diagnostic. Pour une douleur, tu proposes d'adapter (remplacer, alléger, amplitude réduite) et tu conseilles de consulter si elle dure, augmente ou réveille la nuit.
@@ -358,68 +364,162 @@ const CATALOG = 'Exercices de base de l’appli (id : nom, muscles, type ; les e
 const SESSION_KEYS = ['A', 'B', 'C'];
 const VERSION_KEYS = ['top', 'calme', 'flemme'];
 const BLOCK_TYPES = ['reprise', 'muscle', 'force', 'endurance', 'combat'];
+const MACRO_KEYS = ['premier', 'muscle', 'force', 'endurance', 'combat'];
+const exItem = {
+  type: 'object',
+  properties: {
+    e: { type: 'string', description: "Identifiant d'exercice (liste du contexte ou perso_ créé dans cette réponse)" },
+    s: { type: 'integer', minimum: 1, maximum: 8, description: 'Séries' },
+    r: { type: 'integer', minimum: 1, maximum: 600, description: 'Répétitions, secondes (gainage) ou minutes (cardio)' },
+  },
+  required: ['e', 's', 'r'],
+};
+const sessionShape = {
+  type: 'object',
+  properties: {
+    session: { type: 'string', enum: SESSION_KEYS },
+    version: { type: 'string', enum: VERSION_KEYS },
+    nom: { type: 'string', description: 'Nouveau nom facultatif, ex. « Séance A · Jambes »' },
+    exercices: { type: 'array', minItems: 1, maxItems: 10, items: exItem },
+  },
+  required: ['session', 'version', 'exercices'],
+};
 const COACH_TOOLS = [
   {
     name: 'proposer_seance',
-    description: "Proposer une nouvelle liste d'exercices pour une séance (A, B ou C) dans une version. Remplace toute la liste de cette version. La personne doit appuyer sur Appliquer.",
+    description: "Réécrire toute la liste d'exercices d'une séance (A, B ou C) dans une version.",
+    input_schema: { ...sessionShape, properties: { ...sessionShape.properties, raison: { type: 'string' } }, required: [...sessionShape.required, 'raison'] },
+  },
+  {
+    name: 'retoucher_seance',
+    description: "Modifier une séance existante sans la réécrire : une ou plusieurs opérations, appliquées dans l'ordre. Les numéros commencent à 1 et se lisent sur la liste au moment de l'opération.",
     input_schema: {
       type: 'object',
       properties: {
         session: { type: 'string', enum: SESSION_KEYS },
         version: { type: 'string', enum: VERSION_KEYS },
-        nom: { type: 'string', description: 'Nouveau nom facultatif, ex. « Séance A · Jambes »' },
-        raison: { type: 'string', description: 'Une ou deux phrases qui expliquent le changement' },
-        exercices: {
+        raison: { type: 'string' },
+        operations: {
           type: 'array', minItems: 1, maxItems: 10,
           items: {
             type: 'object',
             properties: {
-              e: { type: 'string', description: "Identifiant d'exercice tiré de la liste du contexte" },
-              s: { type: 'integer', minimum: 1, maximum: 8, description: 'Séries' },
-              r: { type: 'integer', minimum: 1, maximum: 600, description: 'Répétitions, secondes (gainage) ou minutes (cardio)' },
+              op: { type: 'string', enum: ['ajouter', 'retirer', 'remplacer', 'regler', 'deplacer'] },
+              numero: { type: 'integer', minimum: 1, maximum: 12, description: "Numéro de l'exercice visé (retirer, remplacer, regler, deplacer)" },
+              position: { type: 'integer', minimum: 1, maximum: 12, description: 'Nouvelle place (ajouter, deplacer). Sans valeur : à la fin' },
+              e: { type: 'string', description: "Exercice à ajouter ou mettre à la place" },
+              s: { type: 'integer', minimum: 1, maximum: 8 },
+              r: { type: 'integer', minimum: 1, maximum: 600 },
             },
-            required: ['e', 's', 'r'],
+            required: ['op'],
           },
         },
       },
-      required: ['session', 'version', 'raison', 'exercices'],
+      required: ['session', 'version', 'raison', 'operations'],
     },
   },
   {
-    name: 'proposer_bloc',
-    description: "Proposer de changer le type d'un bloc de 8 semaines à venir dans le cycle en cours.",
+    name: 'creer_exercice',
+    description: "Créer un nouvel exercice dans l'appli de la personne, et le placer dans une séance si demandé.",
     input_schema: {
       type: 'object',
       properties: {
-        bloc: { type: 'integer', minimum: 1, maximum: 6, description: 'Numéro du bloc (1 = premier)' },
-        type: { type: 'string', enum: BLOCK_TYPES },
+        id: { type: 'string', description: 'Identifiant court, ex. perso_face_pull_elastique (minuscules, chiffres, _)' },
+        nom: { type: 'string' },
+        muscles: { type: 'string', description: 'Muscles en français, ex. « Arrière des épaules, haut du dos »' },
+        consigne: { type: 'string', description: 'Exécution en 2 ou 3 phrases, points de sécurité compris' },
+        type: { type: 'string', enum: ['reps', 'time', 'cardio'], description: 'reps = répétitions, time = secondes, cardio = minutes' },
+        charge: { type: 'boolean', description: 'Vrai si on note une charge en kg' },
+        ajouter_a: {
+          type: 'object', description: 'Facultatif : séance où le placer',
+          properties: { session: { type: 'string', enum: SESSION_KEYS }, version: { type: 'string', enum: VERSION_KEYS }, s: { type: 'integer', minimum: 1, maximum: 8 }, r: { type: 'integer', minimum: 1, maximum: 600 }, position: { type: 'integer', minimum: 1, maximum: 12 } },
+          required: ['session', 'version', 's', 'r'],
+        },
         raison: { type: 'string' },
       },
-      required: ['bloc', 'type', 'raison'],
+      required: ['id', 'nom', 'muscles', 'consigne', 'type', 'charge', 'raison'],
+    },
+  },
+  {
+    name: 'changer_rythme',
+    description: 'Changer le nombre de séances par semaine (2, 3 ou 4).',
+    input_schema: { type: 'object', properties: { seances_par_semaine: { type: 'integer', minimum: 2, maximum: 4 }, raison: { type: 'string' } }, required: ['seances_par_semaine', 'raison'] },
+  },
+  {
+    name: 'decaler_cycle',
+    description: 'Reculer (nombre négatif) ou avancer (positif) de quelques semaines dans le cycle en cours.',
+    input_schema: { type: 'object', properties: { semaines: { type: 'integer', minimum: -4, maximum: 4 }, raison: { type: 'string' } }, required: ['semaines', 'raison'] },
+  },
+  {
+    name: 'changer_bloc',
+    description: "Changer le type d'un bloc de 8 semaines à venir dans le cycle en cours.",
+    input_schema: { type: 'object', properties: { bloc: { type: 'integer', minimum: 1, maximum: 6, description: 'Numéro du bloc (1 = premier)' }, type: { type: 'string', enum: BLOCK_TYPES }, raison: { type: 'string' } }, required: ['bloc', 'type', 'raison'] },
+  },
+  {
+    name: 'nouveau_cycle',
+    description: "Lancer un nouveau cycle à partir d'aujourd'hui. L'ancien reste dans l'historique.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        objectif: { type: 'string', enum: MACRO_KEYS, description: 'premier = remise en forme' },
+        seances_par_semaine: { type: 'integer', minimum: 2, maximum: 4 },
+        blocs: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'string', enum: BLOCK_TYPES }, description: 'Facultatif : ordre des blocs de 8 semaines, sinon celui de l’objectif' },
+        nom: { type: 'string' },
+        seances: { type: 'array', maxItems: 9, items: sessionShape, description: 'Facultatif : séances à réécrire pour ce cycle' },
+        raison: { type: 'string' },
+      },
+      required: ['objectif', 'seances_par_semaine', 'raison'],
     },
   },
 ];
 
+const str = (v, n) => String(v ?? '').trim().slice(0, n);
+const int = (v, lo, hi, d) => { const x = Math.round(Number(v)); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
+const cleanEx = (list) => (Array.isArray(list) ? list : []).slice(0, 10).filter((x) => x && typeof x.e === 'string' && x.e.length < 80).map((x) => ({ e: x.e, s: int(x.s, 1, 8, 3), r: int(x.r, 1, 600, 10) }));
+const cleanSession = (i) => {
+  if (!SESSION_KEYS.includes(i?.session) || !VERSION_KEYS.includes(i?.version)) return null;
+  const ex = cleanEx(i.exercices);
+  return ex.length ? { session: i.session, version: i.version, nom: str(i.nom, 60), exercices: ex } : null;
+};
 function cleanProposal(block) {
   const i = block.input || {};
-  if (block.name === 'proposer_seance') {
-    if (!SESSION_KEYS.includes(i.session) || !VERSION_KEYS.includes(i.version) || !Array.isArray(i.exercices)) return null;
-    const ex = i.exercices.slice(0, 10).filter((x) => x && typeof x.e === 'string' && x.e.length < 80)
-      .map((x) => ({ e: x.e, s: Math.min(8, Math.max(1, Math.round(Number(x.s) || 1))), r: Math.min(600, Math.max(1, Math.round(Number(x.r) || 1))) }));
-    if (!ex.length) return null;
-    return { type: 'seance', session: i.session, version: i.version, nom: String(i.nom || '').slice(0, 60), raison: String(i.raison || '').slice(0, 400), exercices: ex };
+  const raison = str(i.raison, 400);
+  switch (block.name) {
+    case 'proposer_seance': { const x = cleanSession(i); return x && { type: 'seance', ...x, raison }; }
+    case 'retoucher_seance': {
+      if (!SESSION_KEYS.includes(i.session) || !VERSION_KEYS.includes(i.version) || !Array.isArray(i.operations)) return null;
+      const ops = i.operations.slice(0, 10).filter((o) => ['ajouter', 'retirer', 'remplacer', 'regler', 'deplacer'].includes(o?.op)).map((o) => ({
+        op: o.op, numero: o.numero != null ? int(o.numero, 1, 12, 1) : null, position: o.position != null ? int(o.position, 1, 12, 1) : null,
+        e: typeof o.e === 'string' ? o.e.slice(0, 80) : null, s: o.s != null ? int(o.s, 1, 8, 3) : null, r: o.r != null ? int(o.r, 1, 600, 10) : null,
+      }));
+      return ops.length ? { type: 'retouche', session: i.session, version: i.version, operations: ops, raison } : null;
+    }
+    case 'creer_exercice': {
+      const id = str(i.id, 48).toLowerCase().replace(/[^a-z0-9_]/g, '_');
+      if (!/^perso_[a-z0-9_]{2,40}$/.test(id) || !str(i.nom, 60)) return null;
+      const a = i.ajouter_a;
+      return { type: 'exercice', id, nom: str(i.nom, 60), muscles: str(i.muscles, 80), consigne: str(i.consigne, 500), exType: ['reps', 'time', 'cardio'].includes(i.type) ? i.type : 'reps', charge: !!i.charge, raison,
+        ajouter_a: a && SESSION_KEYS.includes(a.session) && VERSION_KEYS.includes(a.version) ? { session: a.session, version: a.version, s: int(a.s, 1, 8, 3), r: int(a.r, 1, 600, 10), position: a.position != null ? int(a.position, 1, 12, 1) : null } : null };
+    }
+    case 'changer_rythme': return { type: 'rythme', perWeek: int(i.seances_par_semaine, 2, 4, 3), raison };
+    case 'decaler_cycle': { const n = int(i.semaines, -4, 4, 0); return n ? { type: 'decalage', semaines: n, raison } : null; }
+    case 'changer_bloc':
+    case 'proposer_bloc': return BLOCK_TYPES.includes(i.type) ? { type: 'bloc', bloc: int(i.bloc, 1, 6, 1), blocType: i.type, raison } : null;
+    case 'nouveau_cycle': {
+      if (!MACRO_KEYS.includes(i.objectif)) return null;
+      const blocs = Array.isArray(i.blocs) ? i.blocs.filter((b) => BLOCK_TYPES.includes(b)).slice(0, 6) : [];
+      const seances = Array.isArray(i.seances) ? i.seances.map(cleanSession).filter(Boolean) : [];
+      return { type: 'cycle', objectif: i.objectif, perWeek: int(i.seances_par_semaine, 2, 4, 3), blocs, nom: str(i.nom, 60), seances, raison };
+    }
+    default: return null;
   }
-  if (block.name === 'proposer_bloc') {
-    if (!BLOCK_TYPES.includes(i.type)) return null;
-    return { type: 'bloc', bloc: Math.max(1, Math.round(Number(i.bloc) || 1)), blocType: i.type, raison: String(i.raison || '').slice(0, 400) };
-  }
-  return null;
 }
+const proposalLabel = (p) => ({ seance: `séance ${p.session} ${p.version}`, retouche: `retouche séance ${p.session} ${p.version}`, exercice: `nouvel exercice ${p.id}`, rythme: `${p.perWeek} séances par semaine`, decalage: `décalage de ${p.semaines} semaine(s)`, bloc: `bloc ${p.bloc} en ${p.blocType}`, cycle: `nouveau cycle ${p.objectif}` }[p.type]);
 
 async function coachApi(req, res, user, method) {
   if (method === 'GET') {
     const rows = db.prepare('SELECT id, role, text, proposal, created FROM coach WHERE user_id = ? ORDER BY id DESC LIMIT 60').all(user.id).reverse();
-    return send(res, 200, { enabled: !!ANTHROPIC_KEY, messages: rows.map((r) => ({ ...r, proposal: r.proposal ? JSON.parse(r.proposal) : null })) });
+    return send(res, 200, { enabled: !!ANTHROPIC_KEY, messages: rows.map((r) => { const p = r.proposal ? JSON.parse(r.proposal) : null; return { ...r, proposal: p && !Array.isArray(p) ? [p] : p }; }) });
   }
   if (method === 'DELETE') {
     db.prepare('DELETE FROM coach WHERE user_id = ?').run(user.id);
@@ -456,7 +556,7 @@ async function coachApi(req, res, user, method) {
       headers: { 'content-type': 'application/json', 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         // Pas de réflexion interne : réponses directes et moins de jetons facturés.
-        model: COACH_MODEL, max_tokens: 900, tools: COACH_TOOLS, thinking: { type: 'disabled' },
+        model: COACH_MODEL, max_tokens: 1400, tools: COACH_TOOLS, thinking: { type: 'disabled' },
         system: [
           { type: 'text', text: COACH_SYSTEM },
           { type: 'text', text: CATALOG, cache_control: { type: 'ephemeral' } },
@@ -476,12 +576,14 @@ async function coachApi(req, res, user, method) {
   db.prepare('INSERT INTO coach_usage (month, input, output, calls) VALUES (?, ?, ?, 1) ON CONFLICT(month) DO UPDATE SET input = input + excluded.input, output = output + excluded.output, calls = calls + 1')
     .run(month, (us.input_tokens || 0) + (us.cache_creation_input_tokens || 0) + Math.round((us.cache_read_input_tokens || 0) / 10), us.output_tokens || 0);
   const reply = (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n').trim();
-  const tool = (data.content || []).find((c) => c.type === 'tool_use');
-  const proposal = tool ? cleanProposal(tool) : null;
-  const finalText = reply || (proposal ? proposal.raison : 'Je n’ai pas de réponse, reformule ta question ?');
+  const plans = (data.content || []).filter((c) => c.type === 'tool_use').map(cleanProposal).filter(Boolean).slice(0, 8);
+  // Les créations d'exercices passent en premier : les autres changements peuvent s'en servir.
+  plans.sort((x, y) => (x.type === 'exercice' ? 0 : 1) - (y.type === 'exercice' ? 0 : 1));
+  const proposal = plans.length ? plans : null;
+  const finalText = reply || (plans.length ? plans.map((p) => p.raison).filter(Boolean).join(' ') : 'Je n’ai pas de réponse, reformule ta question ?');
   const ts = now();
   db.prepare('INSERT INTO coach (user_id, role, text, proposal, created) VALUES (?, ?, ?, NULL, ?)').run(user.id, 'user', text, ts);
-  const memo = proposal ? `${finalText}\n[Proposition envoyée : ${proposal.type === 'seance' ? `séance ${proposal.session} ${proposal.version}` : `bloc ${proposal.bloc} en ${proposal.blocType}`}]` : finalText;
+  const memo = proposal ? `${finalText}\n[Proposition envoyée : ${plans.map(proposalLabel).join(' ; ')}]` : finalText;
   const r2 = db.prepare('INSERT INTO coach (user_id, role, text, proposal, created) VALUES (?, ?, ?, ?, ?)').run(user.id, 'assistant', memo, proposal ? JSON.stringify(proposal) : null, now());
   return send(res, 200, { id: Number(r2.lastInsertRowid), role: 'assistant', text: memo, proposal, remaining: COACH_LIMIT - used - 1 });
 }
